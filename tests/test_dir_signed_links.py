@@ -386,3 +386,163 @@ def test_zip_compression_deflate(ctx):
     z = zipfile.ZipFile(__import__("io").BytesIO(rr.content))
     assert all(i.compress_type == zipfile.ZIP_DEFLATED for i in z.infolist() if not i.is_dir())
     assert len(rr.content) < 4000
+
+
+# ---------------------------------------------------------------------------
+# v0.11.1 验收修复回归（Lead 2026-11-02）
+# ---------------------------------------------------------------------------
+
+def test_non_ascii_ticket_returns_401_not_500(ctx):
+    """非 ASCII tk 不能触发 500（compare_digest 必须按字节比较）。"""
+    c = ctx["client"]
+    _mkdir(c, key="d")
+    _upload(c, key="d/a.txt")
+    d = _presign_dir(c, "d", mode="permanent").json()["data"]
+    _wait_state(c, d["id"])
+    url = _link_url(c, d)
+    bad = url.split("tk=")[0] + "tk=%E4%B8%AD%E6%96%87"      # 中文
+    assert c.get(bad).status_code == 401
+    # 文件链接同样不得 500
+    _upload(c, key="f.txt", data=b"F")
+    f = c.post("/api/objects/presign", params={"token": ADMIN},
+               json={"bucket": "b", "key": "f.txt", "mode": "count", "count": 2}).json()["data"]
+    badf = _link_url(c, f).split("tk=")[0] + "tk=%E4%B8%AD%E6%96%87"
+    assert c.get(badf).status_code == 401
+
+
+def test_dir_link_if_none_match_returns_304_and_keeps_count(ctx):
+    """目录链接成品支持 If-None-Match → 304，且 304 不算一次成功下载（不扣次数）。"""
+    c = ctx["client"]
+    _mkdir(c, key="etag")
+    _upload(c, key="etag/a.txt", data=b"ETAG")
+    d = _presign_dir(c, "etag", mode="count", count=2).json()["data"]
+    _wait_state(c, d["id"])
+    url = _link_url(c, d)
+    first = c.get(url)
+    assert first.status_code == 200
+    etag = first.headers["etag"]
+    assert c.get(url, headers={"If-None-Match": etag}).status_code == 304
+    # HEAD + If-None-Match 也应为 304
+    assert c.head(url, headers={"If-None-Match": etag}).status_code == 304
+    # 两次 304 不扣次数：首拉后剩余 1，再 GET 仍 200
+    link = [x for x in _links(c) if x["id"] == d["id"]][0]
+    assert link["remaining"] == 1
+    assert c.get(url).status_code == 200
+
+
+def test_rename_keeps_package_ready_after_status_query(ctx):
+    """目录改名后 P3/P6 必须仍为 ready（job 跟随注册表 key，不得误判 missing）。"""
+    c = ctx["client"]
+    _mkdir(c, key="rn")
+    _upload(c, key="rn/a.txt", data=b"R")
+    d = _presign_dir(c, "rn").json()["data"]
+    _wait_state(c, d["id"])
+    r = c.post("/api/objects/rename", params={"token": ADMIN},
+               json={"bucket": "b", "key": "rn", "new_key": "rn2"})
+    assert r.status_code == 200, r.text
+    assert _status(c, d["id"])["state"] == "ready"
+    assert [x for x in _links(c) if x["id"] == d["id"]][0]["package_state"] == "ready"
+    # 旧分享 URL 仍可用
+    rr = c.get(_link_url(c, d))
+    assert rr.status_code == 200 and rr.content == b"R"
+
+
+def test_rename_during_packaging_no_500_and_link_survives(ctx):
+    """打包进行中 rename 不得 500；链接保留并在新 key 重新打包 ready。"""
+    c = ctx["client"]
+    _mkdir(c, key="inprog")
+    _upload(c, key="inprog/a.txt", data=b"A")
+    # 造一个足够大的文件让打包停留在进行中
+    _upload(c, key="inprog/big.bin", data=b"x" * (8 * 1024 * 1024))
+    d = _presign_dir(c, "inprog").json()["data"]
+    _wait_state(c, d["id"], states=("packaging", "ready", "scanning"), timeout=8.0)
+    r = c.post("/api/objects/rename", params={"token": ADMIN},
+               json={"bucket": "b", "key": "inprog", "new_key": "inprog2"})
+    assert r.status_code == 200, r.text
+    st = _wait_state(c, d["id"], states=("ready", "failed", "cancelled"), timeout=20.0)
+    assert st["state"] == "ready", st
+    link = [x for x in _links(c) if x["id"] == d["id"]][0]
+    assert link["key"] == "inprog2" and link["revoked"] is False
+    assert c.get(_link_url(c, d)).status_code == 200
+
+
+def test_invalid_links_report_invalid_state(ctx):
+    """作废/次数耗尽后 package_state/P3 应为 invalid（包仍在时也不能报 ready）。"""
+    c = ctx["client"]
+    _mkdir(c, key="inv")
+    _upload(c, key="inv/a.txt", data=b"I")
+    d = _presign_dir(c, "inv", mode="count", count=1).json()["data"]
+    _wait_state(c, d["id"])
+    assert c.get(_link_url(c, d)).status_code == 200          # 次数耗尽，包仍在
+    row = [x for x in _links(c) if x["id"] == d["id"]][0]
+    assert row["remaining"] == 0
+    assert row["package_state"] == "invalid", row
+    assert _status(c, d["id"])["state"] == "invalid"
+
+    # 作废（delete_on_revoke=true 立即删包）后同样为 invalid，而不是 ready/missing
+    d2 = _presign_dir(c, "inv").json()["data"]
+    _wait_state(c, d2["id"])
+    assert c.post(f"/api/objects/signed-links/{d2['id']}/revoke",
+                  params={"token": ADMIN}).status_code == 200
+    row2 = [x for x in _links(c) if x["id"] == d2["id"]][0]
+    assert row2["package_state"] == "invalid", row2
+    assert _status(c, d2["id"])["state"] == "invalid"
+
+
+def test_presign_rejects_boolean_count_and_expires(ctx):
+    """count/expires 传 JSON 布尔必须 422，不得当作 1/0。"""
+    c = ctx["client"]
+    _mkdir(c, key="b")
+    _upload(c, key="b/a.txt")
+    for body in ({"bucket": "b", "key": "b", "kind": "dir", "mode": "count", "count": True},
+                 {"bucket": "b", "key": "b", "kind": "dir", "mode": "time", "expires": False}):
+        r = c.post("/api/objects/presign", params={"token": ADMIN}, json=body)
+        assert r.status_code == 422, (body, r.status_code, r.text)
+
+
+def test_download_with_only_tk_returns_401(ctx):
+    """只带 tk 不带 link：按链接无效 401（不应落进文件分支返回 404）。"""
+    c = ctx["client"]
+    _mkdir(c, key="d")
+    _upload(c, key="d/a.txt")
+    d = _presign_dir(c, "d").json()["data"]
+    _wait_state(c, d["id"])
+    r = c.get("/api/objects/download", params={"bucket": "b", "key": "d",
+                                               "tk": d["url"].split("tk=")[1]})
+    assert r.status_code == 401
+
+
+def test_revoke_audit_has_link_id(ctx):
+    """revoke 审计必须带 link_id，便于多链接同 key 时追溯。"""
+    c = ctx["client"]
+    _mkdir(c, key="d")
+    _upload(c, key="d/a.txt")
+    d = _presign_dir(c, "d").json()["data"]
+    _wait_state(c, d["id"])
+    assert c.post(f"/api/objects/signed-links/{d['id']}/revoke",
+                  params={"token": ADMIN}).status_code == 200
+    rows = [x for x in _audit(ctx["depot"]) if x.get("action") == "revoke"]
+    assert any(x.get("link_id") == d["id"] for x in rows), rows
+
+
+def test_lost_ready_marker_recovers_by_repack(ctx):
+    """成品/就绪标记丢失后：GET 409 不扣次数，P3 自动补打包，随后可下载。"""
+    c = ctx["client"]
+    _mkdir(c, key="lost")
+    _upload(c, key="lost/a.txt", data=b"L1")
+    _upload(c, key="lost/b.txt", data=b"L2")
+    d = _presign_dir(c, "lost", mode="count", count=1).json()["data"]
+    _wait_state(c, d["id"])
+    url = _link_url(c, d)
+    pkg = ctx["depot"] / "b" / "lost" / PKG / d["id"]
+    (pkg / ".ready.json").unlink()
+    r = c.get(url)
+    assert r.status_code == 409 and r.headers.get("retry-after") == "2"
+    assert [x for x in _links(c) if x["id"] == d["id"]][0]["remaining"] == 1
+    # 状态查询会 ensure_job 补打包
+    st = _wait_state(c, d["id"], states=("ready", "failed", "cancelled"))
+    assert st["state"] == "ready", st
+    assert (pkg / ".ready.json").is_file()
+    ok = c.get(url)
+    assert ok.status_code == 200
+    assert [x for x in _links(c) if x["id"] == d["id"]][0]["remaining"] == 0

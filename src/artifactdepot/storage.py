@@ -883,13 +883,27 @@ def rename_object(bucket: str, key: str, new_key: str, overwrite: bool = False) 
         except Exception:                          # noqa: BLE001 - 清理失败不阻断重命名
             logging.getLogger("artifactdepot").warning(
                 "重命名前暂停目录打包失败：%s/%s", bucket, k, exc_info=True)
+        # prepare_rename 会删除未完成打包的 .part-* / 整个半成品包；之前收集的路径
+        # 可能已不存在，必须重新收集，否则移动阶段会 FileNotFoundError → 500。
+        files, src_dirs = _rename_collect(src)
+        moves = []
+        for path in sorted(files):
+            target = base / nk / path.relative_to(src)
+            if target.exists() and not overwrite:
+                raise HTTPException(
+                    409, detail=f"目标已存在：{bucket}/{target.relative_to(base).as_posix()}")
+            moves.append((path, target))
 
     try:
         for path, target in moves:
+            if not path.exists():
+                continue          # 并发删除/打包清理：跳过已消失的项，避免 500
             target.parent.mkdir(parents=True, exist_ok=True)
             path.rename(target)
         if src_is_dir:
             for path in src_dirs:
+                if not path.exists():
+                    continue      # 并发删除的同理
                 try:
                     path.rmdir()
                 except OSError:
@@ -1159,7 +1173,10 @@ def _signed_link_error(e: dict, secret: str, bucket: str, key: str, now: float) 
     """校验链接本体（不含消费），返回错误文本；有效返回 ""。"""
     if e.get("revoked"):
         return "链接已作废"
-    if not hmac.compare_digest(str(e.get("token") or ""), str(secret or "")):
+    # 编码为字节再比较：compare_digest 不接受非 ASCII 字符串，
+    # 恶意/损坏的非 ASCII tk 若直接比较会抛 TypeError → 500（应返回 401）
+    if not hmac.compare_digest(str(e.get("token") or "").encode("utf-8"),
+                               str(secret or "").encode("utf-8")):
         return "链接无效"
     if e.get("bucket") != bucket or e.get("key") != key:
         return "链接与文件不符"

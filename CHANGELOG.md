@@ -1,9 +1,42 @@
 # Changelog
 
-ArtifactDepot v0.11.0 — 所有对本项目的重要更改都将记录在此文件中。
+ArtifactDepot v0.11.1 — 所有对本项目的重要更改都将记录在此文件中。
 
 本日志格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.0.0/)，
 版本号遵循 [语义化版本规范](https://semver.org/lang/zh-CN/)。
+
+---
+
+## [0.11.1] - 2026-11-02
+
+### 修复：目录签名链接业务语义验收问题（2026-11-02）
+
+#### Fixed
+
+- **目录改名后状态误判**：`rename` 后成品已随目录迁移到新 key，进度接口仍按旧 key 判断并报 `missing`；
+  现在以链接注册表 key 为准读取 `.ready.json`，列表与进度接口均保持 `ready`。
+- **打包中改名返回 500**：`rename` 先收集移动清单、随后清理未完成打包的半成品，移动阶段访问已删除的
+  `.part-*` 导致 `FileNotFoundError`；现在清理后重新收集清单，并对并发消失的路径跳过。
+- **非 ASCII 签名密钥导致 500**：目录链接 `tk` 含非 ASCII 字符时 `hmac.compare_digest` 抛
+  `TypeError`；改为按 UTF-8 字节比较，非法链接统一返回 `401`。
+- **目录成品不支持条件请求**：`If-None-Match` 命中时返回 `200` 并消耗次数；现在按 `FileResponse`
+  算法生成 ETag，`GET/HEAD` 命中返回 `304` 且不消耗次数。
+- **失效链接状态误报**：链接过期/次数用尽/作废但成品仍在时，列表与进度接口仍报 `ready`；现在优先
+  返回 `invalid`，打包阶段返回真实 `scanning/packaging`（与文档 §2.9 一致）。
+- **链接不存在/不匹配泄露对象存在性**：文件链接被篡改 `bucket/key` 或伪造 `link_id` 时返回 `404`；
+  现在先校验链接（不消费次数），无效统一 `401`；只给 `tk` 不给 `link` 同样 `401`。
+- **成品丢失无法自动恢复**：`.ready.json` 或成品被删除后链接持续 `409`；现在重建打包任务，
+  恢复后可正常下载（409 仍不消耗次数）。
+- **取消已就绪链接的状态**：取消后返回 `missing`；现在返回 `invalid`（链接已作废、包已删除）。
+- **参数类型校验**：`presign` 的 `count/expires` 接受 JSON 布尔（`true/false`）；现在返回 `422`。
+- **审计可追溯性**：`revoke` 审计补充 `link_id`，同 key 多链接时可定位具体链接。
+
+#### Tests
+
+- 新增 9 条回归测试（非 ASCII tk、`If-None-Match`/304、rename 状态一致性、打包中 rename、
+  失效链接 `invalid` 状态、布尔参数拒绝、仅 tk 返回 401、revoke 审计 `link_id`、成品丢失自动补打包）。
+- 验收：564 条接口语义用例全部 PASS（隔离实例真实 HTTP + 注册表/磁盘/审计核对）；
+  仓库 pytest 387 passed。
 
 ---
 

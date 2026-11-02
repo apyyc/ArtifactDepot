@@ -157,6 +157,8 @@ HEAD /api/objects/download
 - 单区间 `Range` → `206` + `Content-Range`；不可满足 → `416`；多区间全部可满足 → `206 multipart/byteranges`，任一段越界 → `416`。
 - `ETag`：有清单记录为 SHA-256 强 ETag，否则为 `"size-mtime"`；`If-None-Match` 命中 → `304`。
 - `HEAD` 返回 `Content-Length`、`Accept-Ranges: bytes`、`ETag`、`Content-Disposition`，无响应体；对象不存在 `404`。
+- 无效/不存在/与资源不符的 `link`（包括只给 `tk` 不给 `link`）→ `401`，不泄露对象是否存在；
+  链接有效但对象不存在 → `404`。
 
 ### 2.4 删除对象/目录
 
@@ -269,7 +271,11 @@ POST /api/objects/signed-links/{link_id}/package/cancel   # 取消打包并作�
   - 其他非空目录 → 打包 `<目录名>.zip`（`package.zip_compression`：`stored` 默认 / `deflate`）。
 - 成品位于 `<bucket>/<目录>/.package/<link_id>/`，完成标记 `.ready.json`；该隐藏目录不参与列表、ZIP、目录大小统计，对象 key 也不能直接访问。
 - 打包中打开链接 → `409`（带 `Retry-After`），**不消耗次数**；`HEAD` 只探测不消耗次数；`GET` 成功才消费次数。
-- 成品是真实文件，下载走 `FileResponse`，支持 `HEAD/Range/ETag`；ZIP 顶层文件夹名为目录最后一段。
+- 成品是真实文件，下载走 `FileResponse`，支持 `HEAD/Range/ETag`；`If-None-Match` 命中 → `304`
+  （不消耗次数）；成品或 `.ready.json` 丢失时 `GET` 返回 `409` 并自动补打包，恢复后可直接下载。
+- 列表/进度接口的 `package_state` 在打包阶段返回真实 `scanning/packaging`；链接过期/次数用尽/作废后
+  返回 `invalid`（即使成品仍在，等待后台清理）。对已就绪链接执行取消同样作废链接并删包。
+- ZIP 顶层文件夹名为目录最后一段。
 - 打包失败或被取消 → 删除半成品并**自动作废链接**（管理端重新生成）；空目录、超过 `package.max_items`、超过 `package.max_total_mb` 均视为失败。
 - 链接失效（过期 / 次数用完 / 作废）后，后台按 `package.cleanup_interval_seconds` 扫描，并延迟 `package.cleanup_grace_seconds` 删除 `.package`；`package.delete_on_revoke=true` 时作废立即删包。
 - `package.cleanup_on_startup=true` 时启动会清理失效/残留包，并恢复上次进程未完成的打包任务。

@@ -246,22 +246,23 @@ def _ready_snapshot(link_id: str, entry: dict, ready: dict) -> dict:
 
 
 def job_status(link_id: str) -> dict:
-    """查询打包状态：内存 job → 就绪标记 → 失效/缺失。"""
+    """查询打包状态：内存 job → 就绪标记 → 失效/缺失。
+
+    - 打包中（queued/scanning/packaging）与 failed/cancelled 直接返回实时 job；
+    - ready/missing 以**注册表 key + 磁盘 .ready.json** 为准：目录改名后 job 里可能仍是
+      旧 key，不能因此把已随目录搬走的成品误判为 missing；
+    - 链接已失效（过期/次数用完/作废）优先返回 invalid，避免把「不可用但包还在」报成 ready。
+    """
     link_id = str(link_id or "")
     entry = storage.get_signed_link(link_id)
     with _JOBS_LOCK:
         job = _JOBS.get(link_id)
-        if job is not None:
-            ready = None
-            if job.get("state") == "ready":
-                ready = read_ready(job["bucket"], job["key"], link_id)
-                if ready is None:
-                    # 成品被清理/手工删除：状态回退为 missing，避免 UI 一直显示就绪
-                    job["state"] = "missing"
-                    job["phase"] = "missing"
-                    job["error"] = "打包成品已不存在，请重新生成链接"
-            return _snapshot(job, ready)
+        if job is not None and job.get("state") in ("queued", "scanning", "packaging",
+                                                    "failed", "cancelled"):
+            return _snapshot(job)
     if not entry:
+        if job is not None:
+            return _snapshot(job)
         return {"link_id": link_id, "state": "missing", "phase": "missing",
                 "error": "链接不存在", "percent": 0.0, "files_total": 0,
                 "files_done": 0, "bytes_total": 0, "bytes_done": 0,
@@ -271,36 +272,58 @@ def job_status(link_id: str) -> dict:
                 "error": "该链接不是目录打包链接", "percent": 0.0,
                 "files_total": 0, "files_done": 0, "bytes_total": 0,
                 "bytes_done": 0, "artifact": {}, "ready_artifact": {}}
-    ready = read_ready(entry.get("bucket", ""), entry.get("key", ""), link_id)
-    if ready is not None:
-        return _ready_snapshot(link_id, entry, ready)
+    bucket = str(entry.get("bucket") or "")
+    key = str(entry.get("key") or "")
     if _link_invalid_at(entry) is not None:
-        return {"link_id": link_id, "bucket": entry.get("bucket", ""),
-                "key": entry.get("key", ""), "state": "invalid", "phase": "invalid",
-                "error": "链接已失效", "percent": 0.0, "files_total": 0,
-                "files_done": 0, "bytes_total": 0, "bytes_done": 0,
+        return {"link_id": link_id, "bucket": bucket, "key": key,
+                "state": "invalid", "phase": "invalid", "error": "链接已失效",
+                "percent": 0.0, "files_total": 0, "files_done": 0,
+                "bytes_total": 0, "bytes_done": 0,
                 "artifact": {}, "ready_artifact": {}}
-    return {"link_id": link_id, "bucket": entry.get("bucket", ""),
-            "key": entry.get("key", ""), "state": "missing", "phase": "missing",
+    ready = read_ready(bucket, key, link_id)
+    if ready is not None:
+        if job is not None:
+            with _JOBS_LOCK:
+                job["bucket"] = bucket
+                job["key"] = key
+                job["state"] = "ready"
+                job["phase"] = "ready"
+                return _snapshot(job, ready)
+        return _ready_snapshot(link_id, entry, ready)
+    if job is not None:
+        with _JOBS_LOCK:
+            job["state"] = "missing"
+            job["phase"] = "missing"
+            job["error"] = "打包成品已不存在，请重新生成链接"
+            return _snapshot(job)
+    return {"link_id": link_id, "bucket": bucket, "key": key,
+            "state": "missing", "phase": "missing",
             "error": "打包任务不存在（可重新生成链接）", "percent": 0.0,
             "files_total": 0, "files_done": 0, "bytes_total": 0,
             "bytes_done": 0, "artifact": {}, "ready_artifact": {}}
 
 
 def link_package_state(entry: dict) -> str:
-    """签名链接列表用：file 链接返回 ""，目录链接返回 ready/queued/running/failed/missing/invalid。"""
+    """签名链接列表用：file 链接返回 ""；目录链接返回
+    ready/queued/scanning/packaging/failed/cancelled/missing/invalid。
+
+    未来（queued/scanning/packaging）返回真实阶段，与文档 §2.9 一致；
+    ready/missing 以磁盘为准，链接失效（过期/次数用完/作废）优先 invalid。
+    """
     if not _is_dir_link(entry):
         return ""
     link_id = str(entry.get("id") or "")
     with _JOBS_LOCK:
         job = _JOBS.get(link_id)
-        if job is not None:
-            state = job.get("state") or ""
-            return "running" if state in ("scanning", "packaging") else state
-    if read_ready(entry.get("bucket", ""), entry.get("key", ""), link_id) is not None:
-        return "ready"
+        state = (job or {}).get("state") or ""
+        if state in ("queued", "scanning", "packaging"):
+            return state
+        if state in ("failed", "cancelled"):
+            return state
     if _link_invalid_at(entry) is not None:
         return "invalid"
+    if read_ready(entry.get("bucket", ""), entry.get("key", ""), link_id) is not None:
+        return "ready"
     return "missing"
 
 
@@ -574,11 +597,20 @@ def start_job(link_id: str, actor: str = "", ip: str = "") -> dict:
     with _JOBS_LOCK:
         job = _JOBS.get(link_id)
         if job is not None:
-            # 已有任务（含 failed/cancelled/ready）：直接返回原状态，绝不因状态查询
-            # 的并发而给已失败/已取消的链接重新起一个任务（会把 failed 覆盖成 cancelled）。
-            if job.get("state") in ("ready", "failed", "cancelled", "missing"):
+            # 已有任务：
+            # - failed/cancelled：直接返回原状态，绝不因状态查询的并发而重起任务
+            #   （否则会把 failed 覆盖成 cancelled）；
+            # - ready/missing：如果成品确实丢失（.ready.json 不在了），必须丢弃旧 job
+            #   重新打包，否则链接会永久 409（inventory B3：成品丢失应自动补打包）。
+            state = job.get("state") or ""
+            if state in ("failed", "cancelled"):
                 return job_status(link_id)
-            return _snapshot(job)
+            if state in ("ready", "missing"):
+                if read_ready(job["bucket"], job["key"], link_id) is not None:
+                    return job_status(link_id)
+                _JOBS.pop(link_id, None)      # 成品已丢失：允许下面重建任务
+            else:
+                return _snapshot(job)
         # 拿到锁后再确认一次链接仍有效：预检查与建任务之间可能已被失败/作废流程撤销
         entry = storage.get_signed_link(link_id)
         if (not entry or entry.get("kind") != "dir" or not link_valid(entry)):

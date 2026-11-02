@@ -8,6 +8,7 @@
 - 管理员共享 access_token 放行全部；
 - token 可限定 bucket / 路径前缀范围。
 """
+import hashlib
 import mimetypes
 import secrets
 import tempfile
@@ -16,7 +17,7 @@ from pathlib import Path
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, Response, UploadFile
 from fastapi.responses import FileResponse, StreamingResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, field_validator
 
 from artifactdepot import netutil, packaging, storage, zipstream
 from artifactdepot.auth import (
@@ -59,6 +60,17 @@ def _etag_matches(if_none_match: str, etag: str) -> bool:
         if part.strip().strip('"') == target:
             return True
     return False
+
+
+def _file_etag(path: Path) -> str:
+    """目录包成品的强 ETag（与 Starlette FileResponse 的 size-mtime 算法一致）。
+
+    成品不在对象清单里，不能复用 storage.object_etag；这里按 FileResponse 的
+    `md5(str(st_mtime) + "-" + str(st_size))` 生成同样的值，保证 GET/HEAD/304 一致。
+    """
+    st = path.stat()
+    base = str(st.st_mtime) + "-" + str(st.st_size)
+    return '"' + hashlib.md5(base.encode(), usedforsecurity=False).hexdigest() + '"'
 
 
 def _range_span(range_header: str, total: int):
@@ -244,13 +256,32 @@ async def _download_dir_link(request: Request, bucket: str, key: str,
     filename = str(ready.get("artifact") or art.name)
     media = (ready.get("media_type")
              or ("application/zip" if kind == "zip" else "application/octet-stream"))
+    etag = _file_etag(art)
+    if _etag_matches(request.headers.get("if-none-match", ""), etag):
+        # 条件请求命中：304 无响应体，不算一次成功下载 → 不消耗次数（文档 §2.3）
+        extra = {"signed": True, "package": True, "link_id": link_id,
+                 "not_modified": True}
+        if request.method.upper() == "HEAD":
+            extra["head"] = True
+        if kind == "zip":
+            extra.update({"mode": "zip",
+                          "files": int(ready.get("files") or 0),
+                          "dirs": int(ready.get("dirs") or 0)})
+            storage.audit("download_bulk", bucket, key, actor=actor, ip=ip, size=0,
+                          public_ip=public_ip, extra=extra)
+        else:
+            extra.update({"bulk": True, "mode": "file"})
+            storage.audit("download", bucket, key, actor=actor, ip=ip, size=0,
+                          public_ip=public_ip, extra=extra)
+        return Response(status_code=304, headers={"ETag": etag})
     if request.method.upper() == "HEAD":
         storage.audit("download", bucket, key, actor=actor, ip=ip, size=0,
                       public_ip=public_ip,
                       extra={"head": True, "signed": True, "package": True,
                              "link_id": link_id})
         return FileResponse(art, media_type=media,
-                            filename=_safe_header_filename(filename))
+                            filename=_safe_header_filename(filename),
+                            headers={"ETag": etag})
     ok, actor, err = storage.consume_signed_link(link_id, tk, bucket, key)
     if not ok:
         raise HTTPException(401, detail=err)
@@ -268,7 +299,9 @@ async def _download_dir_link(request: Request, bucket: str, key: str,
                       extra={"bulk": True, "mode": "file", "signed": True,
                              "package": True, "link_id": link_id})
     DOWNLOADS.inc()
-    return FileResponse(art, media_type=media, filename=_safe_header_filename(filename))
+    return FileResponse(art, media_type=media,
+                        filename=_safe_header_filename(filename),
+                        headers={"ETag": etag})
 
 
 @router.head("/download", include_in_schema=False)
@@ -295,9 +328,18 @@ async def download(
     p = storage.object_path(bucket, key)
 
     if link is not None or tk is not None:
+        if link is None or not str(link):
+            # 只给 tk 不给 link 是无效的链接请求：按链接无效返回 401，
+            # 不能落进文件下载分支把目录目标报成 404（会误导客户端/枚举对象是否存在）
+            raise HTTPException(401, detail="链接无效")
         entry = storage.get_signed_link(link or "")
         if entry and entry.get("kind") == "dir":
             return await _download_dir_link(request, bucket, key, link or "", tk or "")
+        # 文件链接：先做**不消费**的链接校验（tk/作废/过期/次数/registry 的 bucket-key 匹配），
+        # 避免把「bucket/key 被篡改」报成 404（会泄露对象是否存在），也避免 404 时扣次数。
+        ok, _entry, err = storage.inspect_signed_link(link or "", tk or "", bucket, key)
+        if not ok:
+            raise HTTPException(401, detail=err)
         if not p.is_file():
             raise HTTPException(404, detail=f"对象不存在：{bucket}/{key}")
         ok, actor, err = storage.consume_signed_link(link or "", tk or "", bucket, key)
@@ -502,6 +544,14 @@ class PresignRequest(BaseModel):
     count: int = 1          # mode=count 时次数（1-10）
     expires: int = 3600     # mode=time 时秒数（默认 1 小时）
 
+    @field_validator("count", "expires", mode="before")
+    @classmethod
+    def _reject_bool_int(cls, value):
+        """JSON 布尔不是整数：true/false 必须拒绝（Pydantic 默认会把 bool 转成 1/0）。"""
+        if isinstance(value, bool):
+            raise ValueError("必须是整数，不接受布尔值")
+        return value
+
 
 @router.post("/presign")
 async def presign(body: PresignRequest,
@@ -639,7 +689,8 @@ async def revoke_link(link_id: str, request: Request,
     except Exception:                              # noqa: BLE001 - 清理失败不影响作废
         pass
     storage.audit("revoke", entry.get("bucket", ""), entry.get("key", ""), actor.actor,
-                  _client_ip(request), public_ip=_public_ip(request))
+                  _client_ip(request), public_ip=_public_ip(request),
+                  extra={"link_id": link_id})
     return {"code": 0, "message": "success"}
 
 
