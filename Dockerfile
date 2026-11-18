@@ -12,6 +12,23 @@
 #   - 容器以非 root 用户 artifactdepot(10001) 运行；绑定宿主机目录时由
 #     deploy_container.sh 传 --user/--userns=keep-id 保证卷可写。
 # ============================================================
+# ============================================================
+# 前端构建阶段：Vue 3 + Vite
+#   - 构建产物在 /web/dist，运行时仅复制产物，镜像内不保留 Node
+#   - npm 源可通过 --build-arg NPM_REGISTRY=... 覆盖
+# ============================================================
+FROM docker.io/library/node:22-alpine AS web-build
+
+ARG NPM_REGISTRY=https://registry.npmjs.org/
+WORKDIR /web
+COPY web/package.json web/package-lock.json ./
+RUN npm ci --registry="$NPM_REGISTRY" --no-audit --no-fund
+COPY web/ ./
+RUN npm run build
+
+# ============================================================
+# 运行时镜像：Python + FastAPI
+# ============================================================
 FROM docker.io/library/python:3.12-alpine
 
 LABEL org.opencontainers.image.title="ArtifactDepot-ObjectStorage"
@@ -37,6 +54,8 @@ RUN pip install --no-cache-dir -i https://pypi.tuna.tsinghua.edu.cn/simple \
 # 许可证文件必须随镜像分发（Apache-2.0 第 4(a) 条）
 WORKDIR /app/artifactdepot
 COPY src/ /app/artifactdepot/src/
+# 前端构建产物（Vue 3 + Vite）：运行时由 /static/ui/ 提供
+COPY --from=web-build /web/dist/ /app/artifactdepot/src/artifactdepot/resources/static/ui/
 COPY docs/ /app/artifactdepot/docs/
 COPY README.md CHANGELOG.md VERSION /app/artifactdepot/
 COPY LICENSE LICENSE.zh-CN.md /app/artifactdepot/

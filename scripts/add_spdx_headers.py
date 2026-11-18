@@ -48,7 +48,7 @@ VENDORED = frozenset(
 )
 
 # 第一方源码的扩展名/文件名白名单
-INCLUDE_SUFFIXES = (".py", ".sh", ".js", ".css")
+INCLUDE_SUFFIXES = (".py", ".sh", ".js", ".mjs", ".css", ".vue")
 INCLUDE_NAMES = ("Dockerfile",)
 
 
@@ -71,7 +71,12 @@ def comment_block(rel: str) -> list[str]:
             f" * {MARKER}: {SPDX}",
             " */",
         ]
-    if rel.endswith(".js"):
+    if rel.endswith(".vue"):
+        return [
+            f"<!-- Copyright {YEAR} {OWNER}",
+            f"     {MARKER}: {SPDX} -->",
+        ]
+    if rel.endswith((".js", ".mjs")):
         prefix = "//"
     else:  # .py / .sh / Dockerfile / 无扩展名
         prefix = "#"

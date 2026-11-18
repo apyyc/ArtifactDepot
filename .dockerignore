@@ -15,3 +15,8 @@ tests/
 warehouse/
 .pytest_cache/
 COPYRIGHT-DECLARATION.md
+# 前端：源码需要进入 node 构建阶段，依赖与本地产物不进入构建上下文
+web/node_modules/
+web/dist/
+web/coverage/
+src/artifactdepot/resources/static/ui/

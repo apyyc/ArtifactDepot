@@ -1,0 +1,47 @@
+/* Copyright 2026 apyyc
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+body {
+  font-family: -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
+  margin: 0;
+  background: #f5f7fa;
+  color: #303133;
+}
+
+header {
+  background: #1f2937;
+  color: #fff;
+  padding: 12px 20px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+header h1 {
+  font-size: 18px;
+  margin: 0;
+}
+
+header small {
+  color: #9ca3af;
+}
+
+main {
+  max-width: 960px;
+  margin: 16px auto;
+  padding: 0 12px;
+}
+
+.card {
+  background: #fff;
+  border: 1px solid #e4e7ed;
+  border-radius: 6px;
+  padding: 14px;
+  margin-bottom: 12px;
+}
+
+.muted {
+  color: #909399;
+  font-size: 12px;
+}
