@@ -19,6 +19,7 @@
 
   <ToastHost />
   <ConfirmDialog />
+  <ProgressDialog />
   <DropOverlay />
 </template>
 
@@ -27,6 +28,7 @@ import { onMounted } from 'vue'
 
 import ConfirmDialog from './components/ConfirmDialog.vue'
 import DropOverlay from './components/DropOverlay.vue'
+import ProgressDialog from './components/ProgressDialog.vue'
 import TabBar from './components/TabBar.vue'
 import ToastHost from './components/ToastHost.vue'
 import { toast } from './composables/useToast'

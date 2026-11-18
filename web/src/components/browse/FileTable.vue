@@ -30,6 +30,7 @@
           <td>-</td>
           <td>-</td>
           <td>
+            <a href="#" @click.prevent="$emit('download', item.key, true)">下载</a>
             <a href="#" style="color:#f56c6c;" @click.prevent="$emit('delete', item.key, 'dir')">删除</a>
           </td>
         </template>
@@ -41,6 +42,7 @@
           <td class="muted" :title="item.source_url || ''">{{ (item.source_url || '').slice(0, 28) }}</td>
           <td class="muted">{{ item.uploader || '-' }}</td>
           <td>
+            <a href="#" @click.prevent="$emit('download', item.key, false)">下载</a>
             <a href="#" style="color:#f56c6c;" @click.prevent="$emit('delete', item.key, 'file')">删除</a>
           </td>
         </template>
@@ -68,5 +70,5 @@ defineProps({
   total: { type: Number, default: 0 },
 })
 
-defineEmits(['up', 'enter', 'delete', 'load-more'])
+defineEmits(['up', 'enter', 'download', 'delete', 'load-more'])
 </script>

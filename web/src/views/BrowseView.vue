@@ -11,6 +11,14 @@
       位置：<span>{{ crumb }}</span>
       <span class="crumb-ops">
         <button class="ghost" type="button" @click="mkdirVisible = true">新建目录</button>
+        <button
+          v-if="browseState.bucket"
+          id="downloadDirBtn"
+          class="ghost"
+          type="button"
+          title="下载当前目录：仅 1 个文件时直接下载；多文件或含子目录时自动打包 ZIP（浏览器原生下载，无确认）"
+          @click="downloadDir()"
+        >下载本目录</button>
         <span v-if="browseState.bucket" id="bulkOps">
           <button
             class="danger"
@@ -35,6 +43,7 @@
       :total="browseState.total"
       @up="goUp"
       @enter="enterDir"
+      @download="onDownload"
       @delete="onDelete"
       @load-more="loadMore"
     />
@@ -50,6 +59,7 @@ import { computed, ref, watch } from 'vue'
 import { confirmDialog } from '../composables/useConfirm'
 import { toast } from '../composables/useToast'
 import { browseState, deleteObject, enterDir, goUp, loadMore, refresh } from '../stores/browse'
+import { downloadDir, downloadFile } from '../stores/download'
 import { currentToken, settings } from '../stores/session'
 import BucketBar from '../components/browse/BucketBar.vue'
 import BulkDeleteDialog from '../components/browse/BulkDeleteDialog.vue'
@@ -71,6 +81,11 @@ const crumb = computed(() => {
 function openBulk(mode) {
   bulkMode.value = mode === 'all' ? 'all' : 'files'
   bulkVisible.value = true
+}
+
+function onDownload(key, isDir) {
+  if (isDir) downloadDir(key)
+  else downloadFile(key)
 }
 
 async function onDelete(key, kind) {
