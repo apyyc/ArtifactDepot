@@ -2,12 +2,97 @@
      SPDX-License-Identifier: Apache-2.0 -->
 
 <template>
+  <BucketBar />
+
   <div class="card">
-    <h3 class="placeholder-title">浏览</h3>
-    <p class="muted">浏览页将在后续单元接入。</p>
+    <div class="breadcrumb">
+      位置：<span>{{ crumb }}</span>
+      <span class="crumb-ops">
+        <button class="ghost" type="button" @click="mkdirVisible = true">新建目录</button>
+        <span v-if="browseState.bucket" id="bulkOps">
+          <button
+            class="danger"
+            type="button"
+            title="仅删除当前目录下的直接文件；子目录及其内容保留"
+            @click="openBulk('files')"
+          >清空本目录文件</button>
+          <button
+            class="danger"
+            type="button"
+            title="递归删除当前目录下的全部文件与子目录；当前目录本身保留"
+            @click="openBulk('all')"
+          >删除本目录全部内容</button>
+        </span>
+      </span>
+    </div>
+
+    <FileTable
+      :items="browseState.items"
+      :prefix="browseState.prefix"
+      :truncated="browseState.truncated"
+      :total="browseState.total"
+      @up="goUp"
+      @enter="enterDir"
+      @delete="onDelete"
+      @load-more="loadMore"
+    />
   </div>
+
+  <MkdirDialog v-model:visible="mkdirVisible" />
+  <BulkDeleteDialog v-model:visible="bulkVisible" :mode="bulkMode" />
 </template>
 
 <script setup>
+import { computed, ref, watch } from 'vue'
+
+import { confirmDialog } from '../composables/useConfirm'
+import { toast } from '../composables/useToast'
+import { browseState, deleteObject, enterDir, goUp, loadMore, refresh } from '../stores/browse'
+import { currentToken, settings } from '../stores/session'
+import BucketBar from '../components/browse/BucketBar.vue'
+import BulkDeleteDialog from '../components/browse/BulkDeleteDialog.vue'
+import FileTable from '../components/browse/FileTable.vue'
+import MkdirDialog from '../components/browse/MkdirDialog.vue'
+
 defineOptions({ name: 'BrowseView' })
+
+const mkdirVisible = ref(false)
+const bulkVisible = ref(false)
+const bulkMode = ref('files')
+
+const crumb = computed(() => {
+  if (!browseState.bucket) return '（先选择 bucket）'
+  return browseState.bucket + ' / ' + (browseState.prefix ? '/' + browseState.prefix + '/' : '/')
+})
+
+function openBulk(mode) {
+  bulkMode.value = mode === 'all' ? 'all' : 'files'
+  bulkVisible.value = true
+}
+
+async function onDelete(key, kind) {
+  const token = currentToken()
+  if (!token) {
+    toast('请先填写令牌（删除仅管理员令牌可用）', false)
+    return
+  }
+  const message = kind === 'dir'
+    ? '确定删除目录 ' + key + ' ？\n仅空目录可删除：若内含文件/子目录会被拒绝，需先清空。'
+    : '确定删除 ' + key + ' ？删除不可恢复'
+  const ok = await confirmDialog(message)
+  if (!ok) return
+  try {
+    await deleteObject(key)
+    toast('已删除')
+    await refresh()
+  } catch (error) {
+    toast(error.message || String(error), false)
+  }
+}
+
+watch(() => settings.ui.file_page_size, (size) => {
+  if (!size || browseState.limit === size) return
+  browseState.limit = size
+  if (browseState.bucket) refresh()
+})
 </script>
