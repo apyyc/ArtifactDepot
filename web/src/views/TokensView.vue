@@ -4,12 +4,337 @@
 <template>
   <div id="sec-tokens">
     <div class="card">
-      <h3 class="placeholder-title">Token 管理</h3>
-      <p class="muted">Token 管理页将在后续单元接入。</p>
+      <h3 class="card-title">Token 注册表</h3>
+      <div class="row">
+        <label>管理员令牌:</label>
+        <TokenField id="admToken" placeholder="共享 access_token" style="width:220px;" />
+        <button type="button" @click="loadTokens">查询</button>
+        <button class="ghost" type="button" @click="reloadConfig">重新加载配置</button>
+        <label style="margin-left:8px;">
+          <input v-model="tokensState.reveal" type="checkbox" @change="loadTokens" /> 显示明文
+        </label>
+        <span class="muted" id="cfgReloadInfo">{{ tokensState.reloadInfo }}</span>
+      </div>
+
+      <table>
+        <thead>
+          <tr>
+            <th>用户</th>
+            <th>Token</th>
+            <th>角色</th>
+            <th>权限点数</th>
+            <th>资源范围</th>
+            <th>过期</th>
+            <th>状态</th>
+            <th>操作</th>
+          </tr>
+        </thead>
+        <tbody id="tokensBody">
+          <tr v-if="!tokensState.tokens.length">
+            <td colspan="8" class="muted">（暂无登记）</td>
+          </tr>
+          <template v-for="record in tokensState.tokens" :key="record.token">
+            <tr>
+              <td>{{ record.user }}</td>
+              <td class="mono">{{ record.token }}</td>
+              <td>{{ record.role || '' }}</td>
+              <td>
+                <button
+                  class="tk-scope-toggle"
+                  type="button"
+                  :aria-expanded="isExpanded(record.token) ? 'true' : 'false'"
+                  @click="toggleTokenScopes(record.token)"
+                >{{ tokenCount(record) }} 项 {{ isExpanded(record.token) ? '▴' : '▾' }}</button>
+              </td>
+              <td class="muted">{{ tokenScopeRange(record) }}</td>
+              <td>{{ record.expires_at || '永久' }}</td>
+              <td><span :style="tokenStatus(record).style">{{ tokenStatus(record).text }}</span></td>
+              <td>
+                <button class="danger" type="button" @click="removeToken(record)">移除</button>
+              </td>
+            </tr>
+            <tr v-if="isExpanded(record.token)" class="tk-detail-row">
+              <td colspan="8" class="tk-detail-cell">
+                <div class="tk-detail">
+                  <div class="tk-detail-title">权限点（{{ tokenCount(record) }}）</div>
+                  <div v-if="!tokenGroups(record).length" class="tk-detail-empty">（无权限点）</div>
+                  <div v-for="group in tokenGroups(record)" :key="group.name" class="tk-scope-group">
+                    <span class="tk-scope-group-name">{{ group.name }}</span>
+                    <span class="tk-scope-chips">
+                      <span
+                        v-for="key in group.keys"
+                        :key="key"
+                        class="tk-scope-chip"
+                        :title="key"
+                      >{{ tokenScopeLabel(key) }}</span>
+                    </span>
+                  </div>
+                  <div v-if="(record.description || '').trim()" class="tk-detail-line">
+                    <span class="tk-detail-label">说明：</span>
+                    <span class="tk-detail-text">{{ record.description }}</span>
+                  </div>
+                  <div class="tk-detail-line">
+                    <span class="tk-detail-label">生效范围：</span>
+                    <span class="tk-detail-text">{{ tokenScopeRange(record) }}</span>
+                  </div>
+                </div>
+              </td>
+            </tr>
+          </template>
+        </tbody>
+      </table>
+
+      <div class="muted" style="margin-top:4px;">
+        点击「权限点数」列的「N 项」可展开/收起该 token 的权限明细：按权限分组的中文名（原始权限点 key 悬停可见）、说明与生效范围。「资源范围」显示「未限制（全部 bucket）」表示该 token 未受限、可访问任意 bucket。「显示明文」需管理员令牌；未显示明文时只保留 token 前 2 位与后 4 位。
+      </div>
+    </div>
+
+    <div class="card">
+      <h3 class="card-title">生成本轮 Token（逐接口勾选）</h3>
+      <div class="row">
+        <label>用户名:</label>
+        <input v-model="tokensState.user" placeholder="如 zhangsan / 处理端-8" style="width:180px;" />
+        <label>角色预设:</label>
+        <select v-model="tokensState.role" id="tkRole" style="width:230px;">
+          <option v-for="role in catalogRoles()" :key="role.key" :value="role.key">
+            {{ role.key }} — {{ role.label }}
+          </option>
+        </select>
+        <label>过期:</label>
+        <input v-model="tokensState.expires" placeholder="留空=永久；如 2026-12-31" style="width:160px;" />
+        <label>说明:</label>
+        <input v-model="tokensState.description" placeholder="用途备注（可选）" style="width:200px;" />
+      </div>
+
+      <div class="row">
+        <label>Bucket 白名单:</label>
+        <input
+          id="tkBuckets"
+          v-model="tokensState.bucketText"
+          class="mono"
+          placeholder="可手填未创建的 bucket，逗号分隔，如 demo,myproj；留空=全部"
+          style="width:340px;"
+          @input="onBucketTextInput"
+        />
+        <button class="ghost" type="button" @click="loadTokenBuckets(true)">刷新现有 bucket</button>
+        <span class="muted">勾选下方现有 bucket，或手填；两者合并去重</span>
+      </div>
+
+      <div class="row" id="tkBucketCheckRow">
+        <label>选择现有 bucket:</label>
+        <span id="tkBucketChecks" class="muted">
+          <template v-if="tokensState.bucketsLoading">（加载中…）</template>
+          <template v-else>
+            <label class="tk-bucket-label">
+              <input
+                v-model="tokensState.allBuckets"
+                type="checkbox"
+                @change="onAllBucketsChange"
+              /> 全部 bucket（不限制）
+            </label>
+            <label v-for="bucket in tokensState.availableBuckets" :key="bucket" class="tk-bucket-label">
+              <input
+                v-model="tokensState.selectedBuckets"
+                class="tkBucket"
+                type="checkbox"
+                :value="bucket"
+                @change="onBucketCheckboxChange"
+              /> {{ bucket }}
+            </label>
+            <span v-if="!tokensState.availableBuckets.length">（暂无现有 bucket，可手填新 bucket）</span>
+            <span v-if="tokensState.bucketError" class="block-error">{{ tokensState.bucketError }}</span>
+          </template>
+        </span>
+      </div>
+
+      <div class="row">
+        <label>路径前缀白名单:</label>
+        <input
+          id="tkPrefixes"
+          v-model="tokensState.prefixText"
+          class="mono"
+          placeholder="留空=全部；格式 bucket:前缀，逗号分隔，如 demo:carryvideo/2026/"
+          style="width:420px;"
+        />
+      </div>
+
+      <div class="row">
+        <span id="tkScopePreview" class="tk-scope-preview" :class="{ warn: preview.warn }">{{ preview.text }}</span>
+      </div>
+
+      <div class="row" style="margin-top:8px;">
+        <button class="ghost" type="button" @click="selectAllScopes(true)">全选</button>
+        <button class="ghost" type="button" @click="selectAllScopes(false)">全不选</button>
+        <button class="ghost" type="button" @click="selectScopesByWrite(false)">仅勾选读</button>
+        <button class="ghost" type="button" @click="selectScopesByWrite(true)">仅勾选写</button>
+      </div>
+
+      <div id="tkCatalog">
+        <div v-if="tokensState.catalogError" class="muted">（权限目录加载失败：{{ tokensState.catalogError }}）</div>
+        <div v-else-if="!catalogPermissions().length" class="muted">（权限目录加载中或不可用）</div>
+        <div v-for="group in catalogGroups()" :key="group.name" class="tk-catalog-group">
+          <strong>{{ group.name }}</strong>
+          <table>
+            <thead>
+              <tr>
+                <th style="width:40px;">启用</th>
+                <th style="width:210px;">接口</th>
+                <th style="width:90px;">权限点</th>
+                <th>说明</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="permission in group.items" :key="permission.key">
+                <td>
+                  <input v-model="tokensState.scopes" type="checkbox" :value="permission.key" />
+                </td>
+                <td class="mono">{{ permission.method }} {{ permission.path }}</td>
+                <td class="mono">{{ permission.key }}</td>
+                <td>{{ permission.label }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <div v-if="catalogPublic().length" class="tk-catalog-group">
+          <strong>公开接口（无需 token，始终可用）</strong>
+          <div class="muted mono tk-public-list">
+            {{ catalogPublic().map((item) => item.method + ' ' + item.path).join('　') }}
+          </div>
+        </div>
+      </div>
+
+      <div class="row" style="margin-top:12px;">
+        <button type="button" :disabled="tokensState.generating" @click="generateToken">
+          {{ tokensState.generating ? '生成中…' : '生成本轮 Token' }}
+        </button>
+        <span class="muted">Token 由服务端生成（长度受 config.token.max_length 控制），仅生成后展示一次，请立即复制保存。</span>
+      </div>
+
+      <div v-if="tokensState.resultVisible" id="tkResultRow" class="row" style="margin-top:8px;">
+        <label>新 Token:</label>
+        <input
+          id="tkResult"
+          :value="tokensState.resultToken"
+          readonly
+          class="mono"
+          style="flex:1; font-size:12px;"
+          @focus="$event.target.select()"
+        />
+        <button class="ghost" type="button" @click="copyTokenResult">复制</button>
+      </div>
+      <div v-if="tokensState.scopeInfo" id="tkScopeInfoRow" class="row" style="margin-top:4px;">
+        <span class="muted" id="tkScopeInfo">{{ tokensState.scopeInfo }}</span>
+      </div>
     </div>
   </div>
 </template>
 
 <script setup>
+import { computed, watch } from 'vue'
+
+import TokenField from '../components/TokenField.vue'
+import { activeTab } from '../stores/ui'
+import { publicCatalog } from '../stores/session'
+import {
+  applyRolePreset,
+  catalogGroups,
+  catalogPermissions,
+  catalogPublic,
+  catalogRoles,
+  copyTokenResult,
+  generateToken,
+  isExpanded,
+  loadCatalogIfNeeded,
+  loadTokenBuckets,
+  loadTokens,
+  onAllBucketsChange,
+  onBucketCheckboxChange,
+  onBucketTextInput,
+  reloadConfig,
+  removeToken,
+  scopePreview,
+  selectAllScopes,
+  selectScopesByWrite,
+  tokenCount,
+  tokenGroups,
+  tokenScopeLabel,
+  tokenScopeRange,
+  tokenStatus,
+  tokensState,
+  toggleTokenScopes,
+} from '../stores/tokens'
+
 defineOptions({ name: 'TokensView' })
+
+const preview = computed(() => scopePreview())
+let catalogInitialized = false
+
+watch(() => tokensState.role, (role) => {
+  applyRolePreset(role)
+})
+
+watch(() => publicCatalog.value, (catalog) => {
+  if (!catalog) return
+  const roles = catalog.roles || []
+  if (!catalogInitialized) {
+    catalogInitialized = true
+    tokensState.role = catalog.default_role || 'user'
+    applyRolePreset(tokensState.role)
+    return
+  }
+  if (!roles.some((role) => role.key === tokensState.role)) {
+    tokensState.role = catalog.default_role || 'user'
+  } else {
+    applyRolePreset(tokensState.role)
+  }
+}, { immediate: true })
+
+watch(activeTab, (tab) => {
+  if (tab !== 'tokens') return
+  loadCatalogIfNeeded()
+  loadTokenBuckets(false)
+}, { immediate: true })
 </script>
+
+<style scoped>
+.card-title {
+  margin: 0 0 8px;
+  font-size: 13px;
+}
+
+.tk-catalog-group {
+  margin-top: 8px;
+}
+
+.tk-catalog-group > strong {
+  font-size: 13px;
+}
+
+.tk-catalog-group table {
+  margin-top: 4px;
+}
+
+.tk-bucket-label {
+  margin-right: 14px;
+  white-space: nowrap;
+}
+
+.tk-scope-preview {
+  font-weight: bold;
+}
+
+.tk-scope-preview.warn {
+  color: #e6a23c;
+}
+
+.tk-public-list {
+  margin-top: 4px;
+  line-height: 1.7;
+}
+
+.block-error {
+  display: block;
+  margin-top: 4px;
+  color: #f56c6c;
+}
+</style>

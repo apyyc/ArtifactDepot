@@ -1,0 +1,134 @@
+// Copyright 2026 apyyc
+// SPDX-License-Identifier: Apache-2.0
+
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { nextTick } from 'vue'
+import { mount } from '@vue/test-utils'
+
+import TokensView from '../../src/views/TokensView.vue'
+import { publicCatalog, setToken } from '../../src/stores/session'
+import { tokensState } from '../../src/stores/tokens'
+
+const CATALOG = {
+  permissions: [
+    { key: 'object:list', group: '对象读', method: 'GET', path: '/api/objects/list', label: '列对象', write: false },
+    { key: 'object:upload', group: '对象写', method: 'POST', path: '/api/objects', label: '上传', write: true },
+  ],
+  roles: [
+    { key: 'user', label: '用户', scopes: ['object:list'] },
+    { key: 'operator', label: '操作员', scopes: ['object:list', 'object:upload'] },
+    { key: 'custom', label: '自定义', scopes: [] },
+  ],
+  default_role: 'user',
+  public: [{ method: 'GET', path: '/health' }],
+}
+
+beforeEach(() => {
+  publicCatalog.value = CATALOG
+  setToken('admin')
+  Object.assign(tokensState, {
+    tokens: [],
+    reveal: false,
+    loading: false,
+    expanded: [],
+    availableBuckets: ['demo', 'proj'],
+    bucketsLoaded: true,
+    bucketsLoading: false,
+    bucketError: '',
+    selectedBuckets: [],
+    allBuckets: true,
+    bucketText: '',
+    prefixText: '',
+    user: '',
+    role: 'user',
+    expires: '',
+    description: '',
+    scopes: [],
+    generating: false,
+    resultToken: '',
+    resultVisible: false,
+    scopeInfo: '',
+    reloadInfo: '',
+    catalogError: '',
+  })
+})
+
+afterEach(() => {
+  publicCatalog.value = null
+  setToken('')
+})
+
+describe('TokensView', () => {
+  it('renders the permission catalog and applies the default role preset', async () => {
+    const wrapper = mount(TokensView)
+    await nextTick()
+
+    expect(wrapper.text()).toContain('对象读')
+    expect(wrapper.text()).toContain('GET /api/objects/list')
+    expect(wrapper.text()).toContain('公开接口（无需 token，始终可用）')
+    expect(tokensState.scopes).toEqual(['object:list'])
+    const options = wrapper.findAll('#tkRole option').map((option) => option.text())
+    expect(options).toContain('user — 用户')
+    expect(options).toContain('operator — 操作员')
+  })
+
+  it('selects all scopes and filters read/write scopes', async () => {
+    const wrapper = mount(TokensView)
+    await nextTick()
+
+    const button = (text) => wrapper.findAll('button').find((item) => item.text() === text)
+    await button('全选').trigger('click')
+    expect(tokensState.scopes).toEqual(['object:list', 'object:upload'])
+
+    await button('仅勾选读').trigger('click')
+    expect(tokensState.scopes).toEqual(['object:list'])
+  })
+
+  it('updates the scope preview when buckets and prefixes change', async () => {
+    const wrapper = mount(TokensView)
+    await nextTick()
+
+    expect(wrapper.find('#tkScopePreview').text()).toContain('未限制（全部 bucket）')
+    expect(wrapper.find('#tkScopePreview').classes()).toContain('warn')
+
+    const demo = wrapper.findAll('input.tkBucket')[0]
+    await demo.setValue(true)
+    await nextTick()
+
+    expect(tokensState.selectedBuckets).toEqual(['demo'])
+    expect(tokensState.allBuckets).toBe(false)
+    expect(wrapper.find('#tkScopePreview').text()).toContain('bucket=demo')
+
+    tokensState.prefixText = 'proj:dir/'
+    await nextTick()
+    expect(wrapper.find('#tkScopePreview').text()).toContain('前缀所属 bucket 不在白名单：proj')
+  })
+
+  it('renders token rows and expands scope details', async () => {
+    tokensState.tokens = [{
+      user: 'admin',
+      token: 'ad****in',
+      role: 'user',
+      scopes: ['object:list'],
+      allow_buckets: ['demo'],
+      allow_prefixes: {},
+      expires_at: '',
+      enabled: true,
+      expired: false,
+      description: '测试用途',
+    }]
+    const wrapper = mount(TokensView)
+    await nextTick()
+
+    expect(wrapper.find('#tokensBody').text()).toContain('admin')
+    expect(wrapper.find('#tokensBody').text()).toContain('有效')
+    expect(wrapper.find('#tokensBody').text()).toContain('bucket=demo')
+
+    await wrapper.find('.tk-scope-toggle').trigger('click')
+    await nextTick()
+
+    expect(wrapper.find('.tk-detail').exists()).toBe(true)
+    expect(wrapper.find('.tk-detail-cell').text()).toContain('列对象')
+    expect(wrapper.find('.tk-detail-cell').text()).toContain('测试用途')
+  })
+})

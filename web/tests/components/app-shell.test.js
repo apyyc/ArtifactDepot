@@ -45,7 +45,7 @@ describe('App shell', () => {
     expect(buttons[2].classes()).toContain('active')
     expect(wrapper.find('#sec-browse').element.style.display).toBe('none')
     expect(wrapper.find('#sec-tokens').element.style.display).not.toBe('none')
-    expect(wrapper.text()).toContain('Token 管理页将在后续单元接入')
+    expect(wrapper.text()).toContain('Token 注册表')
   })
 
   it('clears a URL token immediately after reading it', async () => {
