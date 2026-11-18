@@ -195,7 +195,7 @@ a {
   position: fixed;
   inset: 0;
   z-index: 9999;
-  display: none;
+  display: flex;
   align-items: center;
   justify-content: center;
   background: rgba(64, 158, 255, .12);
@@ -260,6 +260,15 @@ a {
   font-weight: bold;
   color: #606266;
   margin-bottom: 2px;
+}
+
+#upPendingWrap {
+  margin-top: 10px;
+}
+
+.card-title {
+  margin: 0 0 8px;
+  font-size: 14px;
 }
 
 .up-pending-tip {

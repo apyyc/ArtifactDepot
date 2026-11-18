@@ -49,8 +49,7 @@ export function pickNumber(value, fallback, min, max) {
   return Math.min(max, Math.max(min, n))
 }
 
-export function applyPublicSettings(data = {}) {
-  const upload = data.upload || {}
+export function applyUploadSettings(upload = {}) {
   settings.upload.chunk_size = pickNumber(upload.chunk_size, DEFAULT_UPLOAD.chunk_size,
     1, 64 * 1024 * 1024)
   settings.upload.chunk_concurrency = pickNumber(upload.chunk_concurrency,
@@ -59,6 +58,10 @@ export function applyPublicSettings(data = {}) {
     DEFAULT_UPLOAD.file_concurrency, 1, 10)
   settings.upload.request_timeout_seconds = pickNumber(upload.request_timeout_seconds,
     DEFAULT_UPLOAD.request_timeout_seconds, 60, 7 * 24 * 3600)
+}
+
+export function applyPublicSettings(data = {}) {
+  applyUploadSettings(data.upload || {})
 
   const download = data.download || {}
   settings.download.chunk_size = pickNumber(download.chunk_size, DEFAULT_DOWNLOAD.chunk_size,

@@ -19,12 +19,14 @@
 
   <ToastHost />
   <ConfirmDialog />
+  <DropOverlay />
 </template>
 
 <script setup>
 import { onMounted } from 'vue'
 
 import ConfirmDialog from './components/ConfirmDialog.vue'
+import DropOverlay from './components/DropOverlay.vue'
 import TabBar from './components/TabBar.vue'
 import ToastHost from './components/ToastHost.vue'
 import { toast } from './composables/useToast'

@@ -4,6 +4,8 @@
 <template>
   <BucketBar />
 
+  <UploadCard />
+
   <div class="card">
     <div class="breadcrumb">
       位置：<span>{{ crumb }}</span>
@@ -53,6 +55,7 @@ import BucketBar from '../components/browse/BucketBar.vue'
 import BulkDeleteDialog from '../components/browse/BulkDeleteDialog.vue'
 import FileTable from '../components/browse/FileTable.vue'
 import MkdirDialog from '../components/browse/MkdirDialog.vue'
+import UploadCard from '../components/browse/UploadCard.vue'
 
 defineOptions({ name: 'BrowseView' })
 
