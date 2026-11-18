@@ -424,6 +424,11 @@ cd .. && ./scripts/build_web.sh    # 生成 resources/static/ui，供 / 与 pyte
 ```
 
 - 依赖构建产物的 pytest UI 用例在未构建时会自动跳过；后端接口用例不受影响。
+- 可选浏览器 E2E（默认跳过，需安装 Playwright/Chromium）：
+
+```bash
+ARTIFACT_DEPOT_E2E_URL=http://127.0.0.1:8004 .venv/bin/python -m pytest tests/test_e2e_smoke.py -q
+```
 
 - 上述命令使用「安装」章节创建的 `.venv`；若依赖装在别的解释器里，请替换为对应 Python 路径。
 - [tests/conftest.py](tests/conftest.py) 会把 `ARTIFACT_DEPOT_ENV` 指向不存在的临时文件，避免读取真实的 `config/.env`；各用例使用独立的临时 depot。
