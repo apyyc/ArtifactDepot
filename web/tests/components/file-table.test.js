@@ -45,6 +45,9 @@ describe('FileTable', () => {
     const downloadLinks = wrapper.findAll('a').filter((link) => link.text() === '下载')
     await downloadLinks[0].trigger('click')
     await downloadLinks[1].trigger('click')
+    const presignLinks = wrapper.findAll('a').filter((link) => link.text() === '签名链接')
+    await presignLinks[0].trigger('click')
+    await presignLinks[1].trigger('click')
     await wrapper.findAll('a').find((link) => link.text() === '删除').trigger('click')
     await wrapper.findAll('a').find((link) => link.text() === '加载更多').trigger('click')
 
@@ -52,6 +55,8 @@ describe('FileTable', () => {
     expect(wrapper.emitted('enter')[0]).toEqual(['dir/'])
     expect(wrapper.emitted('download')[0]).toEqual(['dir/', true])
     expect(wrapper.emitted('download')[1]).toEqual(['a.txt', false])
+    expect(wrapper.emitted('presign')[0]).toEqual(['dir/', 'dir'])
+    expect(wrapper.emitted('presign')[1]).toEqual(['a.txt', 'file'])
     expect(wrapper.emitted('delete')[0]).toEqual(['dir/', 'dir'])
     expect(wrapper.emitted('load-more')).toHaveLength(1)
   })

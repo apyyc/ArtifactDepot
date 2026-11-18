@@ -44,6 +44,7 @@
       @up="goUp"
       @enter="enterDir"
       @download="onDownload"
+      @presign="onPresign"
       @delete="onDelete"
       @load-more="loadMore"
     />
@@ -60,6 +61,7 @@ import { confirmDialog } from '../composables/useConfirm'
 import { toast } from '../composables/useToast'
 import { browseState, deleteObject, enterDir, goUp, loadMore, refresh } from '../stores/browse'
 import { downloadDir, downloadFile } from '../stores/download'
+import { openPresign } from '../stores/presign'
 import { currentToken, settings } from '../stores/session'
 import BucketBar from '../components/browse/BucketBar.vue'
 import BulkDeleteDialog from '../components/browse/BulkDeleteDialog.vue'
@@ -86,6 +88,10 @@ function openBulk(mode) {
 function onDownload(key, isDir) {
   if (isDir) downloadDir(key)
   else downloadFile(key)
+}
+
+function onPresign(key, kind) {
+  openPresign(key, kind)
 }
 
 async function onDelete(key, kind) {

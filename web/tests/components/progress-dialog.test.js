@@ -38,4 +38,23 @@ describe('ProgressDialog', () => {
     expect(wrapper.find('#pkgCancelBtn').exists()).toBe(false)
     expect(wrapper.find('#pkgBgBtn').exists()).toBe(false)
   })
+
+  it('shows package actions and emits package events', async () => {
+    showProgress({
+      title: '正在打包目录',
+      name: 'demo / dir/',
+      percent: 10,
+      showCancelDownload: false,
+      showPackageActions: true,
+    })
+    const wrapper = mount(ProgressDialog)
+    await nextTick()
+
+    expect(wrapper.find('#dlCancelBtn').exists()).toBe(false)
+    await wrapper.find('#pkgCancelBtn').trigger('click')
+    await wrapper.find('#pkgBgBtn').trigger('click')
+
+    expect(wrapper.emitted('cancel-package')).toHaveLength(1)
+    expect(wrapper.emitted('background-package')).toHaveLength(1)
+  })
 })

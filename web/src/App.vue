@@ -19,7 +19,8 @@
 
   <ToastHost />
   <ConfirmDialog />
-  <ProgressDialog />
+  <ProgressDialog @cancel-package="cancelPackage" @background-package="hidePackageProgress" />
+  <PresignDialog />
   <DropOverlay />
 </template>
 
@@ -28,10 +29,12 @@ import { onMounted } from 'vue'
 
 import ConfirmDialog from './components/ConfirmDialog.vue'
 import DropOverlay from './components/DropOverlay.vue'
+import PresignDialog from './components/PresignDialog.vue'
 import ProgressDialog from './components/ProgressDialog.vue'
 import TabBar from './components/TabBar.vue'
 import ToastHost from './components/ToastHost.vue'
 import { toast } from './composables/useToast'
+import { cancelPackage, hidePackageProgress } from './stores/presign'
 import { initialBucket, activeTab } from './stores/ui'
 import { loadPublicSettings, refreshIdentity, setToken } from './stores/session'
 import AuditView from './views/AuditView.vue'
