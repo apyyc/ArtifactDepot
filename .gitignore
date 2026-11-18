@@ -21,3 +21,5 @@ web/dist/
 web/coverage/
 src/artifactdepot/resources/static/ui/
 .venv/
+# v0.11.0 目录签名链接验收脚手架（本地 QA 资产，不随 git 分发）
+scripts/qa_v011/
