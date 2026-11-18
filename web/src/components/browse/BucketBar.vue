@@ -26,10 +26,10 @@
       <label>令牌:</label>
       <TokenField
         id="upToken"
-        placeholder="你的 api_token 或管理员 access_token（上传/下载/签名/删除通用）"
+        placeholder="你的 api_token 或管理员令牌（上传/下载/签名/删除通用）"
         style="width:380px;"
       />
-      <span class="muted">普通用户令牌由管理员发放；管理员令牌为 config.json 的 access_token（可做全部操作）</span>
+      <span class="muted">普通用户令牌由管理员发放；管理员令牌为 config.json 中的共享令牌（可做全部操作）</span>
     </div>
   </div>
 </template>

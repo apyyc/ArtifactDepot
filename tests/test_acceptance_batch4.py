@@ -318,13 +318,12 @@ def test_n7_list_read_token_enforcement(ctx):
 
 
 # ===================== N8/N9/N10 UI + 静态 =====================
-def test_n8_ui_external_assets_and_csp(ctx):
+def test_n8_ui_external_assets_and_csp(ctx, built_index):
     c, *_ = ctx
     r = c.get("/")
     assert r.status_code == 200 and "text/html" in r.headers["content-type"]
     html = r.text
-    assert '<script src="/static/app.js" defer></script>' in html
-    assert '<link rel="stylesheet" href="/static/app.css" />' in html
+    assert '<script type="module"' in html and '/static/ui/assets/' in html
     assert "<script>" not in html and "<style>" not in html
     import re
     assert not re.search(r"\son[a-z]+\s*=", html)
@@ -344,15 +343,28 @@ def test_n8_ui_disabled_403(ctx):
     assert c.get("/").status_code == 403
 
 
-def test_n9_n10_static_assets(ctx):
+def test_n9_n10_static_assets(ctx, built_index):
     c, *_ = ctx
-    for path, ct in (("/static/app.js", "javascript"), ("/static/app.css", "css")):
+    import re
+    html = c.get("/").text
+    refs = re.findall(r'(?:src|href)="(/static/ui/[^"]+)"', html)
+    assert refs
+    for path in refs:
         r = c.get(path)
-        assert r.status_code == 200 and ct in r.headers["content-type"] and len(r.content) > 100
+        assert r.status_code == 200, path
+        assert "public, max-age=31536000, immutable" == r.headers.get("cache-control")
+        if path.endswith(".js"):
+            assert "javascript" in r.headers["content-type"] and len(r.content) > 100
+        if path.endswith(".css"):
+            assert "css" in r.headers["content-type"] and len(r.content) > 100
+    # 旧版入口已移除
+    assert c.get("/static/app.js").status_code == 404
+    assert c.get("/static/app.css").status_code == 404
     assert c.get("/static/nope.js").status_code == 404
-    # 不得暴露 .env / 配置
+    # 不得暴露 .env / 配置；构建 JS 不包含密钥配置名
     assert c.get("/static/../config/.env").status_code in (404, 400)
-    assert "access_token" not in c.get("/static/app.js").text
+    js_path = next(path for path in refs if path.endswith(".js"))
+    assert "access_token" not in c.get(js_path).text
 
 
 # ===================== N11/N12 docs =====================

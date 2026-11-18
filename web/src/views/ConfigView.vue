@@ -82,7 +82,7 @@
       </div>
 
       <div class="muted" style="margin-top:10px;">
-        说明：host / port / depot_dir / meta_dir / cors_origins / allowed_hosts / upload.staging_dir 写入后需重启服务；被 .env 或真实环境变量覆盖的项会标注「仅文件值」，改 config.json 不会立即生效。密钥类字段留空表示保持原值；其中 access_token 仅管理员共享令牌可修改。
+        说明：host / port / depot_dir / meta_dir / cors_origins / allowed_hosts / upload.staging_dir 写入后需重启服务；被 .env 或真实环境变量覆盖的项会标注「仅文件值」，改 config.json 不会立即生效。密钥类字段留空表示保持原值；其中管理员令牌仅可由共享令牌修改。
       </div>
     </div>
   </div>

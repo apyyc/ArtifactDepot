@@ -13,7 +13,7 @@
   6. prefix 不存在 → 404；prefix 是文件 → 404；mode 非法 → 400；项数超限 → 400
   7. 审计写入 delete_bulk；dry_run 不写；DELETES 指标仅在执行时 +1
   8. 符号链接不被跟随（目标文件/目录保留，只删链接本身）
-  9. UI 标记：app.js 含 data-action="bulk-delete"，index.html 含 bulkDeleteModal
+  9. UI 标记：Vue 源码含 bulkDeleteModal 与 bulk-delete 端点
  10. 全量回归由命令行执行（见任务说明）
 
 运行：
@@ -592,13 +592,13 @@ def test_prefix_symlink_cannot_escape_bucket(ctx):
 # 9. UI 标记（前端契约 §3.1/§3.2）
 # ===========================================================================
 
-def test_ui_markers():
+def test_ui_markers(frontend_source):
     """前端已实现入口按钮与确认弹窗（防前后端遗漏回归）。"""
-    base = ROOT / "src" / "artifactdepot" / "resources"
-    js = (base / "static" / "app.js").read_text(encoding="utf-8")
-    html = (base / "index.html").read_text(encoding="utf-8")
-    assert 'data-action="bulk-delete"' in js
-    assert "bulkDeleteModal" in html
+    assert "bulkDeleteModal" in frontend_source
+    assert "/api/objects/bulk-delete" in frontend_source
+    assert "dry_run" in frontend_source
+    assert "bulkDoBtn" in frontend_source
+    assert "confirmText" in frontend_source
 
 
 # ===========================================================================

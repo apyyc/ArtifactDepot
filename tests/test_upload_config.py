@@ -193,11 +193,11 @@ def test_upload_limits_are_clamped(tmp_path, monkeypatch):
     config._CONFIG = None
 
 
-def test_frontend_reads_upload_config():
+def test_frontend_reads_upload_config(frontend_source):
     """网页必须从 /api/auth/permissions 读取 upload 配置（防回归）。"""
-    js = (ROOT / "src" / "artifactdepot" / "resources" / "static" / "app.js").read_text(encoding="utf-8")
-    assert "loadUploadConfig" in js
-    assert "/api/auth/permissions" in js
-    assert "uploadCfg.chunk_concurrency" in js
-    assert "uploadCfg.file_concurrency" in js
-    assert "uploadTimeoutMs" in js
+    assert "applyUploadSettings" in frontend_source
+    assert "/api/auth/permissions" in frontend_source
+    assert "chunk_concurrency" in frontend_source
+    assert "file_concurrency" in frontend_source
+    assert "request_timeout_seconds" in frontend_source
+    assert "uploadTimeoutMs" in frontend_source

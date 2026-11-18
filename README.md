@@ -58,7 +58,7 @@ ArtifactDepot 是一个基于 FastAPI 的对象存储式工件仓库（S3 风格
 |---|---|
 | 服务端 | Python 3.10+；FastAPI 0.139.0、Uvicorn 0.51.0、Starlette、httpx 0.28.1、python-multipart 0.0.32（版本精确锁定于 [requirements.txt](requirements.txt)） |
 | 存储 | 本地文件系统（bucket/key 目录映射）、JSON 元数据与注册表、JSONL 审计日志 |
-| 前端 | 原生 HTML / CSS / JavaScript 单页应用，事件委托与严格 CSP；Swagger UI 与 ReDoc 静态资源自托管 |
+| 前端 | Vue 3 + Vite 单页应用，SFC 预编译 + 严格 CSP（无需 `unsafe-eval`）；Swagger UI 与 ReDoc 静态资源自托管 |
 | 桌面客户端 | Python 标准库与 tkinter，无必需的第三方运行时依赖（[client/](client)） |
 | 部署 | Podman 或 Docker；镜像内由 supervisor 托管 uvicorn；Podman 使用 systemd user 服务，Docker 使用重启策略 |
 | 测试 | pytest |
@@ -118,6 +118,8 @@ ArtifactDepot/
 │   ├── api_rules.md                        # 对外 API 文档（也可经 /api/docs 读取）
 │   └── architecture.md                     # 架构说明
 ├── scripts/add_spdx_headers.py             # SPDX 署名头补写与校验
+├── scripts/build_web.sh                    # 构建 Vue 前端并同步到 resources/static/ui
+├── web/                                    # Vue 3 + Vite 前端源码与 Vitest
 ├── src/artifactdepot/
 │   ├── main.py                             # 应用组装与 lifespan
 │   ├── config/                             # 配置包与配置文件
@@ -125,8 +127,8 @@ ArtifactDepot/
 │   ├── auth.py / permissions.py            # 令牌与权限点
 │   ├── observability.py / logging_utils.py / netutil.py
 │   ├── api/                                # objects.py / system.py / docs.py
-│   ├── web/ui.py                           # 网页路由
-│   └── resources/                          # index.html、static/ 前端资源
+│   ├── web/ui.py                           # 网页路由（读取 Vue 构建入口）
+│   └── resources/                          # config.json、static/（Swagger/ReDoc 与 ui/ 构建产物）
 ├── client/                                 # 桌面客户端与 CLI（client/README.md）
 └── tests/                                  # pytest 回归与验收测试
 ```
@@ -137,6 +139,7 @@ ArtifactDepot/
 |---|---|
 | 操作系统 | Linux（服务端与管理脚本为 bash；自启依赖 systemd user 服务或 Docker 重启策略）；桌面客户端脚本也支持 macOS |
 | Python | 3.10 及以上（代码使用 PEP 604 联合类型注解）；容器镜像固定 `python:3.12-alpine` |
+| Node.js | 22 及以上，仅本地构建/开发前端需要；运行时镜像不包含 Node |
 | 运行依赖 | 见 [requirements.txt](requirements.txt)，与镜像内安装版本一致 |
 | 容器运行时 | Podman 或 Docker（仅构建与容器部署需要） |
 | 端口与网络 | 默认监听 `0.0.0.0:8004`；容器部署默认使用 host 网络 |
@@ -154,6 +157,20 @@ python3 -m venv .venv
 - 若系统缺少 `pip` 或 `ensurepip`（Debian/Ubuntu 可安装 `python3-venv`、`python3-pip`），也可改用 uv（需另行安装）：先执行 `uv venv .venv`，再执行 `uv pip install -r requirements.txt`。
 - [requirements.txt](requirements.txt) 只包含运行依赖；运行测试需要另行安装 pytest。
 - [dev_start_headless.sh](dev_start_headless.sh) 按 `AD_PYTHON`、项目 `.venv`、上级与上上级目录的 `.venv`、`python3` 的顺序选择解释器，系统环境已具备依赖时可直接启动。
+
+### 前端构建（本地）
+
+前端源码在 [web/](web)，运行时只使用构建产物 `src/artifactdepot/resources/static/ui/`（不入 git）。源码模式启动服务前先构建：
+
+```bash
+./scripts/build_web.sh              # node_modules 缺失时自动 npm ci
+./scripts/build_web.sh --clean-install
+```
+
+- 前端开发：先启动后端（`./dev_start_headless.sh start`），再执行 `cd web && npm ci && npm run dev`，访问 `http://127.0.0.1:5173/`；Vite 会把 `/api`、`/d`、`/docs`、`/redoc` 代理到 8004。
+- 前端测试：`cd web && npm test`（Vitest）。
+- Docker 构建由 [Dockerfile](Dockerfile) 的 Node 阶段自动完成，不需要本地预构建；npm 源可通过 `NPM_REGISTRY` 构建参数覆盖。
+- 未构建前端时，`/` 返回 503 并提示运行 `scripts/build_web.sh`；依赖构建产物的 pytest 用例会自动跳过。
 
 ### 构建镜像
 
@@ -325,7 +342,7 @@ PYTHONPATH=src .venv/bin/python -m uvicorn artifactdepot.main:app --host 0.0.0.0
 | 审计 | 按 bucket、key、操作者、起始时间查询 |
 | 配置 | 展示配置项分组与生效来源，在线修改并热加载 |
 
-页面通过 `?token=` 可自动填充令牌；令牌仅保存在内存，不写入 `localStorage` 或 `sessionStorage`。前端使用外置脚本与严格 CSP，无内联脚本。
+页面通过 `?token=` 可自动填充令牌；令牌仅保存在内存，不写入 `localStorage` 或 `sessionStorage`。前端由 Vue 3 + Vite 构建为外置模块脚本，严格 CSP 下不使用内联脚本或 `unsafe-eval`。
 
 ### 桌面客户端与 CLI
 
@@ -399,6 +416,15 @@ curl -s -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/
 ARTIFACT_DEPOT_CONFIG=$(mktemp) PYTHONPATH=src .venv/bin/python -m pytest tests -q
 ```
 
+前端测试与构建：
+
+```bash
+cd web && npm ci && npm test       # Vitest：逻辑与组件
+cd .. && ./scripts/build_web.sh    # 生成 resources/static/ui，供 / 与 pytest UI 用例使用
+```
+
+- 依赖构建产物的 pytest UI 用例在未构建时会自动跳过；后端接口用例不受影响。
+
 - 上述命令使用「安装」章节创建的 `.venv`；若依赖装在别的解释器里，请替换为对应 Python 路径。
 - [tests/conftest.py](tests/conftest.py) 会把 `ARTIFACT_DEPOT_ENV` 指向不存在的临时文件，避免读取真实的 `config/.env`；各用例使用独立的临时 depot。
 - 客户端测试会启动真实的 uvicorn 子进程并发起真实 HTTP 请求：
@@ -417,11 +443,13 @@ PYTHONPATH=src .venv/bin/python -m pytest client/test_upload_resume.py client/te
 | 下载 | Range 与 206 / 416、HEAD 探测、ETag 与 304、分块并发、一键下载目录 |
 | 目录与删除 | 空目录删除、批量删除的预览与确认、隐藏目录保护 |
 | 可观测性与安全 | 健康检查、指标、请求 ID、CSP、路径穿越、令牌比较、审计轮转 |
+| 前端 | Vitest：格式化、scope 解析、上传/下载状态机、Token/配置/审计组件；pytest：构建入口 CSP、静态资源与旧入口移除 |
 | 文档与界面 | 文档接口可用性、文档与界面不含 emoji |
 
 开发约定：
 
 - 新接口放在 `src/artifactdepot/api/` 并在 `main.py` 注册；对象的读写统一经过 `storage.py`，路由不直接拼接存储路径。
+- 前端改动放在 `web/src/`，并补 `web/tests/` 下的 Vitest；本地运行前执行 `scripts/build_web.sh`，Docker 构建会自动编译。
 - 新增配置项需同步更新 `config/__init__.py` 中的默认值、schema 与脱敏规则；需要重启才能生效的项加入 `RESTART_REQUIRED_KEYS`。
 - 命名沿用 S3 语义（bucket、key、mkdir、presign），便于后续对接 MinIO 或 OSS。
 - 第一方源文件需带 SPDX 双行署名头；文档与界面不允许出现 emoji（由 `tests/test_no_emoji.py` 校验）。

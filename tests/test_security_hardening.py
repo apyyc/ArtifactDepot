@@ -120,17 +120,20 @@ def test_config_warnings_flag_weak_token(tmp_path, monkeypatch):
 
 
 # --------------------------------------------------------------------------
-# 3. 前端 XSS：不得再有 onclick 内插 esc() 的写法
+# 3. 前端 XSS：Vue 插值转义，禁止 v-html / 内联事件
 # --------------------------------------------------------------------------
 
-def test_ui_has_no_inline_onclick_with_untrusted_data():
-    base = ROOT / "src" / "artifactdepot" / "resources"
-    html = (base / "index.html").read_text(encoding="utf-8")
-    js = (base / "static" / "app.js").read_text(encoding="utf-8")
-    assert not re.search(r'onclick="[^"]*esc\(', html), \
-        "index.html 仍存在把 esc() 结果拼进内联 onclick 的 XSS 隐患"
-    # CSP 重构后事件委托在 app.js
-    assert "data-action" in js and "addEventListener('click'" in js
+def test_ui_source_has_no_v_html_or_innerhtml(frontend_source, frontend_html):
+    assert "v-html" not in frontend_source
+    assert "innerHTML" not in frontend_source
+    assert not re.search(r'onclick="[^"]*"', frontend_html), \
+        "index.html 存在内联 onclick"
+    assert not re.search(r"\son[a-z]+\s*=", frontend_html)
+
+
+def test_built_index_has_no_inline_handlers(built_index):
+    assert not re.search(r"\son[a-z]+\s*=", built_index)
+    assert "javascript:void(0)" not in built_index
 
 
 # --------------------------------------------------------------------------

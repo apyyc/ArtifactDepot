@@ -14,7 +14,7 @@
   8. 非法 prefix（../、隐藏段）→ 400；跨 bucket / 越出仓库的符号链接 prefix → 400
   9. 审计：直下 download + extra.bulk，ZIP download_bulk + extra{mode,files,dirs,aborted}；
      DOWNLOADS 每成功请求 +1；只读（不产生临时 zip）
- 10. UI 标记：index.html 含 data-action="download-dir"，app.js 含下载端点
+ 10. UI 标记：Vue 源码含 downloadDir 与 download-bulk 端点
  11. 全量回归由命令行执行（见任务说明）；另测 100000 项上限与流式中断
 
 运行：
@@ -489,17 +489,12 @@ def test_audit_metrics_and_failures_not_counted(ctx):
 # 10. UI 标记
 # ===========================================================================
 
-def test_ui_markers():
+def test_ui_markers(frontend_source):
     """前端已加入「下载本目录」按钮 + 目录行「下载」，并调用 download-bulk 端点。"""
-    base = ROOT / "src" / "artifactdepot" / "resources"
-    html = (base / "index.html").read_text(encoding="utf-8")
-    js = (base / "static" / "app.js").read_text(encoding="utf-8")
-    assert 'data-action="download-dir"' in html
-    assert "/api/objects/download-bulk" in js
-    # 目录行也渲染「下载」入口（带 data-key，下载该行目录而不是当前 prefix）
-    assert 'data-action="download-dir" data-key="' in js
-    assert 'function downloadDir(prefix)' in js
-    assert 'downloadDir(el.dataset.key)' in js
+    assert "downloadDirBtn" in frontend_source
+    assert "downloadDir" in frontend_source
+    assert "/api/objects/download-bulk" in frontend_source
+    assert "bulkDownloadUrl" in frontend_source
 
 
 # ===========================================================================

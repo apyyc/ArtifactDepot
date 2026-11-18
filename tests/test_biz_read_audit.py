@@ -871,7 +871,7 @@ def test_config_reload_live_public_flags_and_needs_restart(ctx):
 # 公开接口 #1 / #2 / #4 #5 #6 / #7 / #26 / #32 / #33
 # ---------------------------------------------------------------------------
 
-def test_public_index_ui(ctx):
+def test_public_index_ui(ctx, built_index):
     """#1 GET /：ui_enabled=true → 200 单页；无 token 可访问。"""
     c = ctx["client"]
     r = c.get("/")
@@ -879,7 +879,7 @@ def test_public_index_ui(ctx):
     assert r.headers["content-type"].startswith("text/html")
     assert "<!DOCTYPE html>" in r.text
     assert "ArtifactDepot" in r.text
-    assert "/static/app.js" in r.text
+    assert "/static/ui/assets/" in r.text
     csp = r.headers.get("content-security-policy", "")
     assert "script-src 'self'" in csp
     assert c.get("/", params={"token": "bad"}).status_code == 200   # 公开，不解析 token

@@ -111,14 +111,13 @@ def test_mask_token_unique_and_masked():
     assert a != b and "****" in a and "aaaa1111bbbb2222" not in a
 
 
-def test_ui_pagination_markers():
-    base = ROOT / "src" / "artifactdepot" / "resources"
-    html = (base / "index.html").read_text(encoding="utf-8")
-    js = (base / "static" / "app.js").read_text(encoding="utf-8")
-    # CSP 重构后 JS 在 app.js
-    assert 'data-action="load-more"' in js
-    assert "async function loadPage()" in js
-    assert 'onclick="goUp()"' not in html
+def test_ui_pagination_markers(frontend_source):
+    assert "loadPage" in frontend_source
+    assert "loadMore" in frontend_source
+    assert "file_page_size" in frontend_source
+    assert "truncated" in frontend_source
+    assert "/api/objects/list" in frontend_source
+    assert 'onclick="goUp()"' not in frontend_source
 
 
 def test_etag_and_conditional_requests(client):

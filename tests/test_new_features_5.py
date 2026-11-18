@@ -178,21 +178,18 @@ def test_config_write_scope_controls_config_endpoints(ctx):
     assert c.post("/api/config/reload", params={"token": cfg_tok}).status_code == 200
 
 
-def test_frontend_autoload_markers():
-    base = ROOT / "src" / "artifactdepot" / "resources"
-    js = (base / "static" / "app.js").read_text(encoding="utf-8")
-    html = (base / "index.html").read_text(encoding="utf-8")
+def test_frontend_autoload_markers(frontend_source):
     # 配置页令牌输入触发防抖自动加载（切换标签页的既有调用仍在）
-    assert "cfgAutoTimer" in js
-    assert re.search(r"_cfgTokenInput\.addEventListener\('input'", js)
-    assert "loadConfigPanel(false), 400" in js or "loadConfigPanel(false), 400)" in js
-    assert "loadConfigPanel(false)" in js
+    assert "autoLoadTimer" in frontend_source
+    assert "watch(token" in frontend_source
+    assert "loadConfig(false)" in frontend_source
+    assert "400" in frontend_source
     # 提示文案与权限说明
-    assert "自动加载" in html
-    assert "config:write" in html
-    # 配置页不再写死「仅管理员共享令牌」；access_token 仅管理员可改的提示保留
-    assert "（仅管理员共享令牌）" not in html
-    assert "仅管理员共享令牌可修改" in html
+    assert "自动加载" in frontend_source
+    assert "config:write" in frontend_source
+    # 配置页不再写死「仅管理员共享令牌」；管理员令牌修改限制提示保留
+    assert "（仅管理员共享令牌）" not in frontend_source
+    assert "仅可由共享令牌修改" in frontend_source
 
 
 def test_config_endpoints_still_hidden_and_openapi_count(ctx):

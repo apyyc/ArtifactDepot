@@ -7,7 +7,7 @@
       <h3 class="card-title">Token 注册表</h3>
       <div class="row">
         <label>管理员令牌:</label>
-        <TokenField id="admToken" placeholder="共享 access_token" style="width:220px;" />
+        <TokenField id="admToken" placeholder="共享管理员令牌" style="width:220px;" />
         <button type="button" @click="loadTokens">查询</button>
         <button class="ghost" type="button" @click="reloadConfig">重新加载配置</button>
         <label style="margin-left:8px;">

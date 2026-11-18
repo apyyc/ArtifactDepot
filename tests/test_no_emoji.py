@@ -5,9 +5,10 @@
 
 扫描范围：
 - 用户文档：README.md、CHANGELOG.md、docs/*.md、client/README.md
-- 平台 UI：resources/index.html、static/app.js、static/app.css、client/*.py（桌面 GUI）
+- 平台 UI：web/index.html、web/src/**/*.js|vue|css、client/*.py（桌面 GUI）
 
-第三方打包资源（swagger-ui-bundle.js / redoc.standalone.js）与依赖缓存（client/.uv）不在范围内。
+第三方打包资源（swagger-ui-bundle.js / redoc.standalone.js）、
+Vue 依赖（web/node_modules）与构建产物（含第三方 Vue runtime）不在范围内。
 emoji 范围覆盖常见符号区（U+2600–U+27BF、U+2B00–U+2BFF）、扩展 pictographs
 （U+1F000–U+1FAFF）以及变体选择符 U+FE0F（警示符号由 U+26A0 + U+FE0F 组成）。
 """
@@ -29,10 +30,12 @@ EMOJI_PATTERN = re.compile(
 def _targets():
     files = [ROOT / "README.md", ROOT / "CHANGELOG.md", ROOT / "client" / "README.md"]
     files += sorted((ROOT / "docs").glob("*.md"))
-    resources = ROOT / "src" / "artifactdepot" / "resources"
-    files += [resources / "index.html",
-              resources / "static" / "app.js",
-              resources / "static" / "app.css"]
+    web = ROOT / "web"
+    files.append(web / "index.html")
+    files += sorted(
+        path for path in (web / "src").rglob("*")
+        if path.is_file() and path.suffix in (".js", ".vue", ".css")
+    )
     files += sorted((ROOT / "client").glob("*.py"))
     return [f for f in files if f.is_file()]
 

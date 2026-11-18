@@ -39,6 +39,8 @@ ArtifactDepot/
 ├── dev_start_headless.sh         # 本地后台启动（源码模式直启 uvicorn）
 ├── build_image.sh                # 构建 + 自动导出 tar
 ├── deploy_container.sh           # 部署（host 网络默认 + --config/VOLUME_MAPS）
+├── scripts/build_web.sh          # 构建 Vue 前端并同步到 resources/static/ui
+├── web/                          # Vue 3 + Vite 前端源码、Vitest、package-lock
 ├── client/                       # 桌面客户端 + CLI（分块并发下载；client/README.md）
 └── src/artifactdepot/
     ├── main.py                 # FastAPI 入口 + lifespan（建目录；启动清理旧版 /tmp/dw_chunks 与 legacy 会话、
@@ -55,11 +57,11 @@ ArtifactDepot/
     │   ├── objects.py          # S3-like 对象 API
     │   ├── system.py           # /health /api/buckets /api/tokens /api/audit /api/config /api/auth
     │   └── docs.py             # /api/docs 文档清单与内容（前端文档页数据源）
-    ├── web/ui.py               # 网页 UI
+    ├── web/ui.py               # 网页路由（读取 Vue 构建入口）
     ├── permissions.py          # 权限点目录与角色预设
     └── resources/
         ├── config.json         # 运行配置
-        └── index.html          # 单页浏览界面
+        └── static/             # Swagger/ReDoc 资源 + ui/（Vue 构建产物，不入 git）
 ```
 
 ## 存储布局
@@ -244,7 +246,7 @@ ArtifactDepot/
 - `X-Request-ID` 中间件透传/生成请求 ID，随响应头返回；结构化 JSON 访问日志含 request_id/method/route/status/duration_ms/client。
 - `/metrics` 输出 Prometheus 文本格式：HTTP 计数/耗时直方图、上传/下载/删除计数、token 数、磁盘用量；`metrics_enabled=false` 时 404。分块下载按「可解析 Range 请求」各计一次下载，`HEAD` 与 `304` 不计。
 - `/health/live`（进程存活）、`/health/ready`（depot 目录可写，否则 503）。
-- 前端脚本/样式外置（`/static/app.js`、`/static/app.css`），事件委托 + 严格 CSP（`script-src 'self'`）；Swagger/ReDoc 单独放行 `unsafe-inline`。
+- 前端为 Vue 3 + Vite 单页应用（SFC 预编译），构建产物由 FastAPI 在 `/` 返回、`/static/ui/` 提供；严格 CSP（`script-src 'self'`）下不使用内联脚本或 `unsafe-eval`，Swagger/ReDoc 单独放行 `unsafe-inline`。Docker 镜像通过 Node 构建阶段生成产物，运行镜像不包含 Node；源码模式运行前执行 `scripts/build_web.sh`。
 
 ## 安全要点
 

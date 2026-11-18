@@ -7,7 +7,7 @@
       <h3 class="card-title">审计日志（谁在何时做了什么）</h3>
       <div class="row">
         <label>管理员令牌:</label>
-        <TokenField id="audToken" placeholder="共享 access_token" style="width:200px;" />
+        <TokenField id="audToken" placeholder="共享管理员令牌" style="width:200px;" />
         <input v-model="auditState.bucket" id="audBucket" placeholder="bucket（可空）" style="width:140px;" />
         <input v-model="auditState.key" id="audKey" placeholder="key（可空）" style="width:180px;" />
         <input v-model="auditState.actor" id="audActor" placeholder="操作者（可空）" style="width:120px;" />

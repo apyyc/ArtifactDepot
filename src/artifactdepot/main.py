@@ -217,6 +217,11 @@ async def _security_headers(request: Request, call_next):
     resp.headers.setdefault("Referrer-Policy", "no-referrer")
     resp.headers.setdefault("Permissions-Policy", "geolocation=(), microphone=(), camera=()")
     resp.headers.setdefault("Content-Security-Policy", _APP_CSP)
+    path = request.url.path
+    if path == "/" or path == "/static/ui/index.html":
+        resp.headers.setdefault("Cache-Control", "no-cache")
+    elif path.startswith("/static/ui/assets/"):
+        resp.headers.setdefault("Cache-Control", "public, max-age=31536000, immutable")
     return resp
 
 

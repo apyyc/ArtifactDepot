@@ -210,26 +210,22 @@ def test_config_routes_hidden_from_openapi_and_counts_stable(ctx):
     assert len(c.get("/api/auth/permissions").json()["data"]["permissions"]) == 22
 
 
-def test_frontend_config_tab_markers():
-    base = ROOT / "src" / "artifactdepot" / "resources"
-    html = (base / "index.html").read_text(encoding="utf-8")
-    js = (base / "static" / "app.js").read_text(encoding="utf-8")
-    assert 'data-t="config"' in html
-    assert 'data-tab="config"' in html
-    assert 'id="sec-config"' in html and 'id="cfgForm"' in html
-    assert 'id="cfgAdminToken"' in html
-    for action in ("load-config", "save-config", "reload-config-file"):
-        assert 'data-action="%s"' % action in html
-        assert "a === '%s'" % action in js
-    for fn in ("loadConfigPanel", "renderConfigPanel", "collectConfigValues",
-               "saveConfigPanel", "reloadConfigFile"):
-        assert "function " + fn + "(" in js or "async function " + fn + "(" in js
-    assert "api('/api/config'" in js
-    assert "data-cfg-key" in js
-    assert "需重启" in js and "被 .env 覆盖" in js
-    # 严格 CSP：无内联事件
+def test_frontend_config_tab_markers(frontend_source):
+    """配置页已迁移到 Vue：检查表单、动作与来源标记仍在。"""
+    assert 'id="cfgForm"' in frontend_source
+    assert 'id="cfgAdminToken"' in frontend_source
+    assert 'id="cfgPath"' in frontend_source
+    assert 'id="cfgInfo"' in frontend_source
+    for text in ('加载配置', '保存并热加载', '从文件重载'):
+        assert text in frontend_source
+    for endpoint in ("'/api/config'", "config/reload"):
+        assert endpoint in frontend_source
+    assert '需重启' in frontend_source and '被 .env 覆盖' in frontend_source
+    assert 'secretPlaceholder' in frontend_source
+    assert 'formValues' in frontend_source
+    # 严格 CSP：模板里不得出现内联事件处理器
     import re
-    assert not re.search(r"\son[a-z]+\s*=", html)
+    assert not re.search(r"\son[a-z]+\s*=", frontend_source)
 
 
 def test_null_and_wrong_container_types_rejected(ctx):
