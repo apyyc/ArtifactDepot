@@ -2,9 +2,10 @@
      SPDX-License-Identifier: Apache-2.0 -->
 
 <template>
-  <BucketBar />
+  <div id="sec-browse">
+    <BucketBar />
 
-  <UploadCard />
+    <UploadCard />
 
   <div class="card">
     <div class="breadcrumb">
@@ -50,8 +51,9 @@
     />
   </div>
 
-  <MkdirDialog v-model:visible="mkdirVisible" />
-  <BulkDeleteDialog v-model:visible="bulkVisible" :mode="bulkMode" />
+    <MkdirDialog v-model:visible="mkdirVisible" />
+    <BulkDeleteDialog v-model:visible="bulkVisible" :mode="bulkMode" />
+  </div>
 </template>
 
 <script setup>

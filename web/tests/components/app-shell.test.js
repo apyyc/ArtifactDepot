@@ -36,11 +36,15 @@ describe('App shell', () => {
       '浏览', '签名链接', 'Token 管理', '审计', '配置',
     ])
     expect(buttons[0].classes()).toContain('active')
+    expect(wrapper.find('#sec-browse').element.style.display).not.toBe('none')
+    expect(wrapper.find('#sec-tokens').element.style.display).toBe('none')
 
     await buttons[2].trigger('click')
 
     expect(activeTab.value).toBe('tokens')
     expect(buttons[2].classes()).toContain('active')
+    expect(wrapper.find('#sec-browse').element.style.display).toBe('none')
+    expect(wrapper.find('#sec-tokens').element.style.display).not.toBe('none')
     expect(wrapper.text()).toContain('Token 管理页将在后续单元接入')
   })
 

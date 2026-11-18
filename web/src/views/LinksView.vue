@@ -2,7 +2,8 @@
      SPDX-License-Identifier: Apache-2.0 -->
 
 <template>
-  <div class="card">
+  <div id="sec-links">
+    <div class="card">
     <div class="row">
       <label>令牌:</label>
       <TokenField
@@ -64,6 +65,7 @@
 
     <div class="muted" style="margin-top:4px;">
       管理员可作废全部；普通用户只能作废自己创建的链接。作废后该链接立即失效。
+    </div>
     </div>
   </div>
 </template>
