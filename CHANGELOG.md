@@ -1,9 +1,39 @@
 # Changelog
 
-ArtifactDepot v0.11.1 — 所有对本项目的重要更改都将记录在此文件中。
+ArtifactDepot v0.12.0 — 所有对本项目的重要更改都将记录在此文件中。
 
 本日志格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.0.0/)，
 版本号遵循 [语义化版本规范](https://semver.org/lang/zh-CN/)。
+
+---
+
+## [0.12.0] - 2026-11-20
+
+### 变更：前端完整迁移到 Vue 3 + Vite
+
+#### Changed
+
+- 网页前端由原生 HTML/JS 重写为 Vue 3 + Vite（SFC + Composition API），源码迁入 `web/`；
+  删除旧 `src/artifactdepot/resources/index.html`、`static/app.js`、`static/app.css`。
+- 保留浏览、上传（分片、暂停续传、断点会话）、下载（并行 Range、SHA-256、目录 ZIP）、
+  签名链接与目录打包、Token、审计、配置等全部业务能力；严格 CSP 下使用预编译 SFC，不引入
+  `unsafe-eval`；哈希资源长缓存，入口 `no-cache`。
+- Dockerfile 增加 Node 构建阶段，运行镜像不包含 Node；本地使用 `scripts/build_web.sh` 生成
+  `resources/static/ui/`（产物不入 git；未构建时 `/` 返回 503 并提示构建）。
+- Swagger/ReDoc 仍作为 API 文档资源保留，Vue 头部继续提供入口。
+
+#### Tests
+
+- Vitest：28 个测试文件、93 个用例通过。
+- pytest：370 passed、5 xfailed、1 skipped（可选浏览器 E2E 未启用）。
+- Docker 多阶段构建及实际镜像 `/`、静态资源、CSP、缓存头验证通过。
+- 接口业务验收：564 用例，558 PASS / 6 FAIL；失败项见下。
+
+#### Known issues
+
+- 分片 `complete` 未校验目标与 `initiate` 会话一致，且 `total_chunks` 小于会话实际分片数时会静默截断；
+- 文件签名链接的 HEAD/304 会消耗次数，与目录链接“探测/条件请求不消耗”的语义不一致；
+- 以上均为既有后端 API 语义问题，非本次 Vue 迁移引入，待后续独立修复。
 
 ---
 
