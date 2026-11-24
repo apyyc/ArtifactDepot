@@ -49,7 +49,7 @@ def _app_version() -> str:
                     return v
     except OSError:
         pass
-    return "0.12.0"
+    return "0.12.1"
 
 
 APP_VERSION = _app_version()

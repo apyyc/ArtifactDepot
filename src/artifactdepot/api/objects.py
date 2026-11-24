@@ -14,6 +14,7 @@ import secrets
 import tempfile
 import time
 from pathlib import Path
+from urllib.parse import urlencode
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, Response, UploadFile
 from fastapi.responses import FileResponse, StreamingResponse
@@ -28,6 +29,14 @@ from artifactdepot.observability import DELETES, DOWNLOADS, UPLOADS
 from artifactdepot.config import get_config, public_package_settings, public_upload_settings
 
 router = APIRouter(prefix="/api/objects", tags=["Objects"])
+
+def _signed_link_url(entry: dict) -> str:
+    return "/api/objects/download?" + urlencode({
+        "bucket": entry.get("bucket", ""),
+        "key": entry.get("key", ""),
+        "link": entry.get("id", ""),
+        "tk": entry.get("token", ""),
+    })
 
 
 def _client_ip(request: Request) -> str:
@@ -578,8 +587,7 @@ async def presign(body: PresignRequest,
     entry = storage.create_signed_link(body.bucket, body.key, body.mode,
                                        count=body.count, expires=body.expires,
                                        created_by=actor.actor, kind=kind)
-    url = (f"/api/objects/download?bucket={entry['bucket']}&key={entry['key']}"
-           f"&link={entry['id']}&tk={entry['token']}")
+    url = _signed_link_url(entry)
     storage.audit("presign", entry["bucket"], entry["key"], actor.actor, _client_ip(request), public_ip=_public_ip(request))
     data = {"url": url, "id": entry["id"], "mode": entry["mode"],
             "kind": kind,
@@ -656,8 +664,7 @@ async def list_signed_links(request: Request,
         l = dict(l)
         is_mine = actor.is_admin or l.get("created_by") == actor.actor
         if is_mine:
-            l["url"] = (f"/api/objects/download?bucket={l.get('bucket','')}"
-                        f"&key={l.get('key','')}&link={l.get('id','')}&tk={l.get('token','')}")
+            l["url"] = _signed_link_url(l)
         else:
             l["url"] = ""
         l.pop("token", None)

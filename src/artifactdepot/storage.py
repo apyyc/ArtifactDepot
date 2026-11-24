@@ -479,7 +479,10 @@ def mkdir(bucket: str, key: str) -> dict:
     if not k:
         raise HTTPException(400, detail="目录名不能为空")
     d = object_path(bucket, k)
-    d.mkdir(parents=True, exist_ok=True)
+    try:
+        d.mkdir(parents=True, exist_ok=True)
+    except (FileExistsError, NotADirectoryError) as exc:
+        raise HTTPException(400, detail="目录路径与已有文件冲突") from exc
     (d / ".keep").touch()
     return {"bucket": bucket, "key": k + "/"}
 
@@ -859,6 +862,8 @@ def rename_object(bucket: str, key: str, new_key: str, overwrite: bool = False) 
         raise HTTPException(400, detail="new_key 越界")
 
     src_is_dir = src.is_dir()
+    if dst.exists() and src_is_dir != dst.is_dir():
+        raise HTTPException(409, detail="源和目标的文件类型不匹配")
     src_dirs: list[Path] = []
     if src.is_file():
         if dst.exists() and not overwrite:
@@ -873,6 +878,16 @@ def rename_object(bucket: str, key: str, new_key: str, overwrite: bool = False) 
                 raise HTTPException(
                     409, detail=f"目标已存在：{bucket}/{target.relative_to(base).as_posix()}")
             moves.append((path, target))
+
+    # 提前检查目标及其父目录，避免在已移动部分文件后才发现类型冲突。
+    for path, target in moves:
+        if target.exists() and not target.is_file():
+            raise HTTPException(409, detail=f"目标不是文件：{target.relative_to(base)}")
+        for parent in target.parents:
+            if parent == base:
+                break
+            if parent.exists() and not parent.is_dir():
+                raise HTTPException(409, detail=f"目标父路径不是目录：{parent.relative_to(base)}")
 
     # 目标冲突检查通过后再暂停打包：目录重命名前先打断该前缀下未完成的打包任务并清掉
     # 半成品；已完成的 .package 会随目录一起搬走，下面再同步链接 key。
@@ -894,71 +909,118 @@ def rename_object(bucket: str, key: str, new_key: str, overwrite: bool = False) 
                     409, detail=f"目标已存在：{bucket}/{target.relative_to(base).as_posix()}")
             moves.append((path, target))
 
+    backup_dir = Path(tempfile.mkdtemp(prefix=".artifactdepot-rename-", dir=base))
+    completed = []
+    backups = []
+    created_dirs = []
+    removed_dirs = []
+    manifest_write_started = False
+    links_write_started = False
+    original_manifest = None
+    original_links = None
     try:
         for path, target in moves:
             if not path.exists():
                 continue          # 并发删除/打包清理：跳过已消失的项，避免 500
+            missing = []
+            parent = target.parent
+            while not parent.exists() and parent != base:
+                missing.append(parent)
+                parent = parent.parent
+            created_dirs.extend(reversed(missing))
             target.parent.mkdir(parents=True, exist_ok=True)
+            if target.exists():
+                backup = backup_dir / str(len(backups))
+                target.rename(backup)
+                backups.append((target, backup))
             path.rename(target)
+            completed.append((path, target))
         if src_is_dir:
             for path in src_dirs:
                 if not path.exists():
                     continue      # 并发删除的同理
                 try:
                     path.rmdir()
+                    removed_dirs.append(path)
                 except OSError:
                     raise HTTPException(400, detail="源目录仍非空，已回滚")
             (src / ".keep").unlink(missing_ok=True)
             try:
                 src.rmdir()
+                removed_dirs.append(src)
             except OSError:
                 # 仍有活跃上传会话（.artifactdepot-uploads）等内部内容：整体回滚，不毁数据
                 raise HTTPException(400, detail="源目录仍非空，已回滚")
-    except HTTPException:
-        for path, target in moves:
-            if target.exists() and not path.exists():
-                try:
-                    path.parent.mkdir(parents=True, exist_ok=True)
-                except OSError:
-                    pass
+        # 清单记录 key 前缀整体替换
+        with state_lock():
+            manifest = _manifest_load(bucket)
+            original_manifest = dict(manifest)
+            new_manifest = {}
+            moved_manifest = {}
+            prefix = k + "/"
+            for mk, mv in manifest.items():
+                if mk == k:
+                    moved_manifest[nk] = mv
+                elif mk.startswith(prefix):
+                    moved_manifest[f"{nk}/{mk[len(prefix):]}"] = mv
+                else:
+                    new_manifest[mk] = mv
+            for _, target in completed:
+                new_manifest.pop(target.relative_to(base).as_posix(), None)
+            new_manifest.update(moved_manifest)
+            manifest_write_started = True
+            _manifest_save(bucket, new_manifest)
+            # 目录签名链接：链接 key 跟随重命名/移动；成品包随目录一起搬走
+            if src_is_dir:
+                links = load_signed_links()
+                original_links = [dict(link) for link in links]
+                changed = False
+                for link in links:
+                    if link.get("bucket") != bucket or link.get("kind") != "dir":
+                        continue
+                    lk = (link.get("key") or "").strip("/")
+                    if lk == k:
+                        link["key"] = nk
+                        changed = True
+                    elif lk.startswith(prefix):
+                        link["key"] = nk + lk[len(k):]
+                        changed = True
+                if changed:
+                    links_write_started = True
+                    save_signed_links(links)
+    except (HTTPException, OSError) as exc:
+        try:
+            for directory in reversed(removed_dirs):
+                directory.mkdir(parents=True, exist_ok=True)
+            for path, target in reversed(completed):
+                path.parent.mkdir(parents=True, exist_ok=True)
                 target.rename(path)
+            for target, backup in reversed(backups):
+                backup.rename(target)
+            for directory in reversed(created_dirs):
+                if directory.exists():
+                    directory.rmdir()
+            with state_lock():
+                if manifest_write_started:
+                    _manifest_save(bucket, original_manifest)
+                if links_write_started:
+                    save_signed_links(original_links)
+        except OSError:
+            logging.getLogger("artifactdepot").exception(
+                "重命名回滚失败，备份保留在 %s", backup_dir)
+            raise
+        shutil.rmtree(backup_dir)
         if src_is_dir:
             try:
                 from artifactdepot import packaging
                 packaging.resume_links(bucket, k)
             except Exception:                      # noqa: BLE001
                 pass
+        if isinstance(exc, OSError):
+            raise HTTPException(409, detail=f"重命名失败：{exc}") from exc
         raise
+    shutil.rmtree(backup_dir)
 
-    # 清单记录 key 前缀整体替换
-    with state_lock():
-        manifest = _manifest_load(bucket)
-        new_manifest = {}
-        prefix = k + "/"
-        for mk, mv in manifest.items():
-            if mk == k:
-                new_manifest[nk] = mv
-            elif mk.startswith(prefix):
-                new_manifest[f"{nk}/{mk[len(prefix):]}"] = mv
-            else:
-                new_manifest[mk] = mv
-        _manifest_save(bucket, new_manifest)
-        # 目录签名链接：链接 key 跟随重命名/移动；成品包随目录一起搬走
-        if src_is_dir:
-            links = load_signed_links()
-            changed = False
-            for link in links:
-                if link.get("bucket") != bucket or link.get("kind") != "dir":
-                    continue
-                lk = (link.get("key") or "").strip("/")
-                if lk == k:
-                    link["key"] = nk
-                    changed = True
-                elif lk.startswith(prefix):
-                    link["key"] = nk + lk[len(k):]
-                    changed = True
-            if changed:
-                save_signed_links(links)
     if src_is_dir:
         try:
             from artifactdepot import packaging

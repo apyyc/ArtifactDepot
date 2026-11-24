@@ -31,9 +31,6 @@
 - 签名链接：link+tk 免 token 下载、按次扣减、作废后失效、他人不能作废；
 - R12：共享 access_token 不受任何范围限制。
 
-已知缺陷（见 reports/biz_objects_scope.md）用 strict xfail 标记，断言的是**基线要求的行为**：
-修复后 xfail 会转 xpass，需移除标记并转正为回归用例。
-
 运行：
     cd ArtifactDepot/ArtifactDepot
     PYTHONPATH=/home/apyyc/work/ArtifactDepot/.audit-deps/libs:src python3 -m pytest tests/test_biz_objects_scope.py -q
@@ -58,24 +55,6 @@ ALL_OBJ_SCOPES = [
     "link:create", "link:list", "link:revoke",
     "upload:initiate", "upload:chunk", "upload:complete", "upload:abort",
 ]
-
-# 缺陷说明（strict xfail reason）
-RENAME_500_REASON = (
-    "已上报缺陷 OBJ-001（P1）：rename 源/目标类型冲突时抛未捕获异常 → 500；"
-    "目录移动中途失败不回滚，会留下部分移动的数据（违反文档「失败即整体回滚」）"
-)
-RENAME_MANIFEST_REASON = (
-    "已上报缺陷 OBJ-002（P2）：rename overwrite=true 覆盖既有文件/目录后未更新 "
-    ".warehouse.json，sha256/size/mtime 与实际文件不符；head/list/ETag 返回陈旧值"
-)
-MKDIR_500_REASON = (
-    "已上报缺陷 OBJ-004（P2）：mkdir 的 key 或父路径已是文件时抛未捕获异常 → 500"
-)
-PRESIGN_URL_REASON = (
-    "已上报缺陷 OBJ-006（P2）：presign / signed-links 拼装的 url 未做 URL 编码，"
-    "key（或 bucket）含 & # + 等合法字符时生成的共享链接不可用（404/401）"
-)
-
 
 # ---------------------------------------------------------------------------
 # 夹具与工具
@@ -879,7 +858,6 @@ def test_mkdir_validation_and_auth(ctx):
     assert _state(depot) == snap
 
 
-@pytest.mark.xfail(strict=True, reason=MKDIR_500_REASON)
 def test_mkdir_type_conflict_should_not_500(ctx):
     """B/D：mkdir 的 key 或父路径已是文件 → 应 400，而不是 500。"""
     c, _, depot, _ = ctx
@@ -987,7 +965,6 @@ def test_rename_empty_dir(ctx):
     assert not (depot / "demo" / "emptyA").exists()
 
 
-@pytest.mark.xfail(strict=True, reason=RENAME_500_REASON)
 def test_rename_type_conflict_should_be_4xx_not_500(ctx):
     """B/D：文件↔目录类型冲突且 overwrite=true → 应 400/409，而不是 500。"""
     c, _, depot, _ = ctx
@@ -1006,9 +983,8 @@ def test_rename_type_conflict_should_be_4xx_not_500(ctx):
     assert r.status_code in (400, 409), f"目录覆盖文件时返回 {r.status_code}（未处理异常 → 500）"
 
 
-@pytest.mark.xfail(strict=True, reason=RENAME_500_REASON)
 def test_rename_failure_must_rollback_partial_moves(ctx):
-    """F：rename 中途失败必须整体回滚（文档 2.6）——当前会留下部分移动的数据并 500。"""
+    """F：rename 中途失败必须整体回滚（文档 2.6）。"""
     c, _, depot, _ = ctx
     _mk_bucket(c, "demo")
     _up(c, "demo", "td/sub", b"TARGETFILE")   # 目标前缀下 sub 是同名文件（类型冲突）
@@ -1022,7 +998,54 @@ def test_rename_failure_must_rollback_partial_moves(ctx):
     assert _state(depot) == snap, "rename 失败后数据必须原样保留（不得部分移动）"
 
 
-@pytest.mark.xfail(strict=True, reason=RENAME_MANIFEST_REASON)
+def test_rename_rolls_back_overwritten_files_on_io_error(ctx, monkeypatch):
+    c, _, depot, _ = ctx
+    _mk_bucket(c, "demo")
+    _up(c, "demo", "src/1.txt", b"NEW")
+    _up(c, "demo", "src/2.txt", b"SECOND")
+    _up(c, "demo", "dst/1.txt", b"ORIGINAL")
+    before = _state(depot)
+    original_rename = Path.rename
+
+    def fail_second_move(path, target):
+        if path == depot / "demo" / "src" / "2.txt":
+            raise OSError("simulated move failure")
+        return original_rename(path, target)
+
+    monkeypatch.setattr(Path, "rename", fail_second_move)
+    response = c.post("/api/objects/rename", params={"token": ADMIN},
+                      json={"bucket": "demo", "key": "src", "new_key": "dst",
+                            "overwrite": True})
+    assert response.status_code == 409
+    assert _state(depot) == before
+
+
+def test_rename_rolls_back_when_manifest_write_fails(ctx, monkeypatch):
+    from artifactdepot import storage
+
+    c, _, depot, _ = ctx
+    _mk_bucket(c, "demo")
+    _up(c, "demo", "src.txt", b"NEW")
+    _up(c, "demo", "dst.txt", b"ORIGINAL")
+    before = _state(depot)
+    original_save = storage._manifest_save
+    calls = 0
+
+    def fail_once(bucket, manifest):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise OSError("simulated manifest failure")
+        return original_save(bucket, manifest)
+
+    monkeypatch.setattr(storage, "_manifest_save", fail_once)
+    response = c.post("/api/objects/rename", params={"token": ADMIN},
+                      json={"bucket": "demo", "key": "src.txt", "new_key": "dst.txt",
+                            "overwrite": True})
+    assert response.status_code == 409
+    assert _state(depot) == before
+
+
 def test_rename_overwrite_must_update_manifest_and_etag(ctx):
     """F：rename overwrite=true 覆盖既有文件后，清单 sha/head/ETag 必须反映新内容。"""
     c, _, depot, _ = ctx
@@ -1122,7 +1145,6 @@ def test_presign_modes_bounds_range_audit(ctx):
                                                 "key": "a/x.txt"}).status_code == 401
 
 
-@pytest.mark.xfail(strict=True, reason=PRESIGN_URL_REASON)
 def test_presign_url_must_work_for_legal_special_keys(ctx):
     """A/F：presign 返回的 url 必须可直接访问（key 含 & # + 等合法字符时同样可用）。"""
     c, _, depot, _ = ctx
@@ -1134,6 +1156,10 @@ def test_presign_url_must_work_for_legal_special_keys(ctx):
         r = c.get(data["url"])
         assert r.status_code == 200 and r.content == b"DATA", (
             f"key={key!r} 的共享链接不可用：{r.status_code} {r.text[:80]}")
+    links = c.get("/api/objects/signed-links", params={"token": ADMIN}).json()["data"]
+    for entry in links:
+        r = c.get(entry["url"])
+        assert r.status_code == 200 and r.content == b"DATA"
 
 
 # ===========================================================================

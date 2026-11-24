@@ -67,7 +67,7 @@ token 传递方式：
 | `401` | 缺少/无效/过期/禁用令牌；签名无效或过期 |
 | `403` | 权限不足；资源范围越界；越权修改 token；非创建者作废链接；非管理员修改 `access_token` |
 | `404` | 对象/目录/token/链接/文档不存在；一键下载空目录 |
-| `409` | 目标已存在且 `overwrite=false`；上传/分片目标类型冲突；目录签名链接的成品尚未打包完成 |
+| `409` | 目标已存在且 `overwrite=false`；改名目标类型冲突或文件操作失败；上传/分片目标类型冲突；目录签名链接的成品尚未打包完成 |
 | `413` | 超过单文件上传上限或单分片上限 |
 | `416` | Range 不可满足 |
 | `422` | 请求参数校验失败（字段缺失/类型错误），`detail` 为数组 |
@@ -190,7 +190,7 @@ POST /api/objects/mkdir
 
 **响应**：`data = {"bucket": "b", "key": "a/b/"}`（末尾带 `/`，幂等）。
 
-说明：多级目录自动创建，并放入隐藏 `.keep` 占位。若 key 或父路径已是文件，当前返回 `500`。
+说明：多级目录自动创建，并放入隐藏 `.keep` 占位。若 key 或父路径已是文件，返回 `400`。
 
 ### 2.6 重命名/移动
 
@@ -211,7 +211,7 @@ POST /api/objects/rename
 
 **响应**：`data = {"bucket", "from_key", "to_key", "moved_objects"}`。
 
-规则：`new_key` 与 `key` 相同、或位于 `key` 子目录 → `400`；源不存在 `404`；目标冲突且未覆盖 → `409`。目录迁移为整体移动；业务冲突会回滚，底层 I/O 异常可能留下部分移动。文件/目录类型冲突当前可能返回 `500`。
+规则：`new_key` 与 `key` 相同、或位于 `key` 子目录 → `400`；源不存在 `404`；目标冲突且未覆盖 → `409`。文件/目录类型冲突返回 `409`。移动或清单写入失败时尝试恢复已移动的文件和被覆盖的目标；若回滚也发生 I/O 错误，会记录错误并保留备份。
 
 ### 2.7 元信息探测
 
@@ -251,7 +251,7 @@ POST /api/objects/presign
   "kind": "file", "mode": "time", "max_uses": null, "remaining": null, "expires": 1730000000 }
 ```
 
-`max_uses`/`remaining` 仅 `count` 模式有值；`expires` 仅 `time` 模式为时间戳。生成时校验参数，不强制对象已存在。key 含 `&`、`#`、`+` 时返回的 `url` 未编码，建议自行编码或使用显式参数。`kind=dir` 时响应额外带 `package` 进度快照，链接会立即返回，打包在后台继续。
+`max_uses`/`remaining` 仅 `count` 模式有值；`expires` 仅 `time` 模式为时间戳。生成时校验参数，不强制对象已存在。返回的 `url` 已编码查询参数，可直接使用，包含 `&`、`#`、`+` 的 key 也适用。`kind=dir` 时响应额外带 `package` 进度快照，链接会立即返回，打包在后台继续。
 
 ### 2.8.1 目录签名链接（kind=dir）
 
@@ -633,7 +633,7 @@ GET /api/docs/{name}          # {"name","title","content"}
 GET /api/docs/{name}?raw=1    # text/plain 原文
 ```
 
-公开。`name` 白名单：`api_rules`、`architecture`、`readme`、`changelog`、`license`、`license_zh`、`license_header`；未知名称 `404`。
+公开。`name` 白名单：`api_rules`、`architecture`、`readme`、`changelog`、`license`、`license_zh`；未知名称 `404`。
 
 网页 UI 为 `GET /`；Swagger/ReDoc 为 `/docs`、`/redoc`；OpenAPI 为 `/openapi.json`。
 
@@ -827,5 +827,5 @@ curl -X POST "http://<IP>:8004/api/tokens?token=<admin>" \
 2. 使用 `Authorization: Bearer` 传 token，避免进入 URL、日志、浏览器历史。
 3. `config:write` 是高权限（可改站点配置），但不能轮换 `access_token`；仅授予可信管理者。
 4. 删除、批量删除、重命名等写操作需对应 scope 与资源范围；目录仅空可删，批量删除需输入名称确认。
-5. 路径穿越、隐藏路径、跨 bucket 符号链接均有防护；`rename` 非事务，底层 I/O 异常可能留下部分移动。
+5. 路径穿越、隐藏路径、跨 bucket 符号链接均有防护；`rename` 失败时尝试恢复已移动文件与被覆盖的目标；回滚失败会记录错误并保留备份。
 6. 注册表默认脱敏，仅管理员可 `reveal=true`。
