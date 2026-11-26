@@ -16,30 +16,35 @@
       />
       <label>来源: <input v-model="source" placeholder="可选，来源链接或说明" style="width:200px;" /></label>
       <label>备注: <input v-model="note" placeholder="可选，一句话备注" style="width:180px;" /></label>
-      <label>并发数:
-        <select v-model.number="concurrency">
-          <option v-for="value in concurrencyOptions" :key="value" :value="value">{{ value }}</option>
-        </select>
-      </label>
-      <button
-        id="upBtn"
-        type="button"
-        :disabled="!hasToken"
-        :title="hasToken ? '' : '请先填写令牌'"
-        @click="doUpload"
-      >上传</button>
+      <div class="upload-submit">
+        <label>并发数:
+          <select v-model.number="concurrency">
+            <option v-for="value in concurrencyOptions" :key="value" :value="value">{{ value }}</option>
+          </select>
+        </label>
+        <button
+          id="upBtn"
+          type="button"
+          :disabled="!hasToken"
+          :title="hasToken ? '' : '请先填写令牌'"
+          @click="doUpload"
+        >上传</button>
+      </div>
     </div>
     <div v-if="!hasToken" class="muted" id="upTokenHint">请先填写上方「令牌」，再选择文件或拖拽上传。</div>
 
     <input id="upResumeFile" ref="resumeInput" type="file" style="display:none;" @change="onResumePicked" />
 
-    <div class="muted" style="margin-top:4px;">
-      上传到：<span id="upTarget">{{ targetText }}</span>。<br />
-      支持多选，或把文件<strong>拖拽到页面任意位置</strong>，松手自动上传（上传前先校验令牌）。大于分片大小（默认 8MB）的文件自动多线程分片上传；失败或暂停不丢已传分片，失败行显示<strong>「失败（可续传）」</strong>，点该行<strong>「继续上传」</strong>只补缺失分片。<br />
-      「暂停上传 / 继续上传」按钮只在对应任务的进度条右侧出现，暂停在当前分片传完后生效。<br />
-      刷新页面或浏览器断开后，当前令牌未完成的上传会列在下方并标注「已中断（未在传输）」；点该行「继续上传」重新选择同一文件即可从断点续传，或「取消上传」清理服务端分片（同一浏览器、同一令牌有效）。<br />
-      下载大文件自动多线程分块：支持「另存为」的浏览器边下边写盘，其它浏览器在内存拼好后保存；进度弹窗可随时取消；下载参数由 config.json 的 download.* 决定。
+    <div class="upload-target muted">
+      上传到：<span id="upTarget">{{ targetText }}</span>
     </div>
+    <div v-if="hasToken" class="muted">可多选文件，也可以拖到页面任意位置开始上传。</div>
+    <details class="upload-help muted">
+      <summary>上传、续传与下载说明</summary>
+      <p>大文件自动分片。暂停在当前分片完成后生效，继续上传时只补缺失的分片。</p>
+      <p>用同一浏览器和令牌重新打开页面后，可在「已中断」任务中选择同一文件续传，也可取消上传并清理服务端分片。</p>
+      <p>大文件下载自动分块，可从进度弹窗取消。支持「另存为」的浏览器会边下边写盘，其余浏览器会在内存组装后保存。</p>
+    </details>
 
     <UploadQueue />
     <PendingUploads :items="visiblePending" @resume="onResumeRequest" @cancel="onCancelRequest" />
@@ -112,7 +117,8 @@ const visiblePending = computed(() => pendingUploads.filter((item) => {
 }))
 
 const targetText = computed(() => {
-  return browseState.bucket + ' / ' + (browseState.prefix ? browseState.prefix + '/' : '')
+  if (!browseState.bucket) return '（先选择 bucket）'
+  return browseState.bucket + ' /' + (browseState.prefix ? ' ' + browseState.prefix + '/' : '')
 })
 
 watch(() => {
@@ -201,3 +207,36 @@ function onCancelRequest(uploadId) {
   cancelPendingUpload(uploadId)
 }
 </script>
+
+<style scoped>
+#upFile {
+  box-sizing: border-box;
+  width: min(230px, 100%);
+}
+
+.upload-submit {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.upload-target {
+  margin-top: 4px;
+  overflow-wrap: anywhere;
+}
+
+.upload-help {
+  color: #606266;
+  margin-top: 6px;
+}
+
+.upload-help summary {
+  width: fit-content;
+  cursor: pointer;
+}
+
+.upload-help p {
+  margin: 4px 0;
+  line-height: 1.5;
+}
+</style>

@@ -7,20 +7,21 @@
 
     <UploadCard />
 
-  <div class="card">
-    <div class="breadcrumb">
-      位置：<span>{{ crumb }}</span>
-      <span class="crumb-ops">
-        <button class="ghost" type="button" @click="mkdirVisible = true">新建目录</button>
-        <button
-          v-if="browseState.bucket"
-          id="downloadDirBtn"
-          class="ghost"
-          type="button"
-          title="下载当前目录：仅 1 个文件时直接下载；多文件或含子目录时自动打包 ZIP（浏览器原生下载，无确认）"
-          @click="downloadDir()"
-        >下载本目录</button>
-        <span v-if="browseState.bucket" id="bulkOps">
+    <div class="card">
+      <div class="browse-toolbar">
+        <span class="browse-path">位置：{{ crumb }}</span>
+        <div class="browse-actions">
+          <button class="ghost" type="button" @click="mkdirVisible = true">新建目录</button>
+          <button
+            v-if="browseState.bucket"
+            id="downloadDirBtn"
+            class="ghost"
+            type="button"
+            title="下载当前目录：仅 1 个文件时直接下载；多文件或含子目录时自动打包 ZIP（浏览器原生下载，无确认）"
+            @click="downloadDir()"
+          >下载本目录</button>
+        </div>
+        <div v-if="browseState.bucket" id="bulkOps" class="browse-actions">
           <button
             class="danger"
             type="button"
@@ -33,23 +34,24 @@
             title="递归删除当前目录下的全部文件与子目录；当前目录本身保留"
             @click="openBulk('all')"
           >删除本目录全部内容</button>
-        </span>
-      </span>
-    </div>
+        </div>
+      </div>
 
-    <FileTable
-      :items="browseState.items"
-      :prefix="browseState.prefix"
-      :truncated="browseState.truncated"
-      :total="browseState.total"
-      @up="goUp"
-      @enter="enterDir"
-      @download="onDownload"
-      @presign="onPresign"
-      @delete="onDelete"
-      @load-more="loadMore"
-    />
-  </div>
+      <div class="browse-table">
+        <FileTable
+          :items="browseState.items"
+          :prefix="browseState.prefix"
+          :truncated="browseState.truncated"
+          :total="browseState.total"
+          @up="goUp"
+          @enter="enterDir"
+          @download="onDownload"
+          @presign="onPresign"
+          @delete="onDelete"
+          @load-more="loadMore"
+        />
+      </div>
+    </div>
 
     <MkdirDialog v-model:visible="mkdirVisible" />
     <BulkDeleteDialog v-model:visible="bulkVisible" :mode="bulkMode" />
@@ -79,7 +81,8 @@ const bulkMode = ref('files')
 
 const crumb = computed(() => {
   if (!browseState.bucket) return '（先选择 bucket）'
-  return browseState.bucket + ' / ' + (browseState.prefix ? '/' + browseState.prefix + '/' : '/')
+  const prefix = browseState.prefix
+  return browseState.bucket + ' /' + (prefix ? ' ' + prefix + '/' : '')
 })
 
 function openBulk(mode) {
@@ -122,3 +125,45 @@ watch(() => settings.ui.file_page_size, (size) => {
   if (browseState.bucket) refresh()
 })
 </script>
+
+<style scoped>
+.browse-toolbar,
+.browse-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.browse-toolbar {
+  gap: 8px 16px;
+  margin-bottom: 12px;
+  font-size: 13px;
+}
+
+.browse-path {
+  flex: 1 1 180px;
+  overflow-wrap: anywhere;
+}
+
+.browse-actions {
+  gap: 6px;
+}
+
+.browse-table {
+  overflow-x: auto;
+}
+
+.browse-table :deep(th:first-child) {
+  min-width: 8rem;
+}
+
+.browse-table :deep(td) {
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 600px) {
+  .browse-path {
+    flex-basis: 100%;
+  }
+}
+</style>

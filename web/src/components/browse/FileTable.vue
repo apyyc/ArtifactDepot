@@ -10,7 +10,7 @@
         <th>时间</th>
         <th>来源</th>
         <th>上传者</th>
-        <th>操作</th>
+        <th class="file-action-cell">操作</th>
       </tr>
     </thead>
     <tbody>
@@ -35,7 +35,7 @@
           <td class="muted" :title="item.source_url || ''">{{ (item.source_url || '').slice(0, 28) }}</td>
           <td class="muted">{{ item.uploader || '-' }}</td>
         </template>
-        <td>
+        <td class="file-action-cell">
           <div class="file-actions">
             <button type="button" @click="$emit('download', item.key, !!item.is_dir)">下载</button>
             <button type="button" @click="$emit('presign', item.key, item.is_dir ? 'dir' : 'file')">签名链接</button>
@@ -100,5 +100,26 @@ defineEmits(['up', 'enter', 'download', 'presign', 'delete', 'load-more'])
 .file-actions button:focus-visible {
   outline: 2px solid currentColor;
   outline-offset: -2px;
+}
+
+@media (max-width: 600px) {
+  th {
+    white-space: nowrap;
+  }
+
+  td:nth-child(2),
+  td:nth-child(3) {
+    white-space: nowrap;
+  }
+
+  .file-action-cell {
+    position: sticky;
+    right: 0;
+    box-shadow: -1px 0 #ebeef5;
+  }
+
+  td.file-action-cell {
+    background: #fff;
+  }
 }
 </style>

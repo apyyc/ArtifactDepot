@@ -43,6 +43,7 @@ describe('UploadCard', () => {
     expect(wrapper.find('#upBtn').element.disabled).toBe(true)
     expect(wrapper.find('#upTokenHint').exists()).toBe(true)
     expect(wrapper.find('#upTarget').text()).toContain('demo / task_1/')
+    expect(wrapper.get('details').element.open).toBe(false)
 
     setToken('admin')
     await nextTick()
@@ -51,6 +52,7 @@ describe('UploadCard', () => {
     expect(wrapper.find('#upFile').element.disabled).toBe(false)
     expect(wrapper.find('#upBtn').element.disabled).toBe(false)
     expect(wrapper.find('#upTokenHint').exists()).toBe(false)
+    expect(wrapper.get('summary').text()).toBe('上传、续传与下载说明')
   })
 
   it('adds the configured file concurrency to the select options', async () => {

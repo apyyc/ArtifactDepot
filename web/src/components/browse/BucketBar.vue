@@ -4,8 +4,8 @@
 <template>
   <div class="card">
     <div class="row">
-      <label>Bucket（项目）:</label>
-      <input v-model="bucketInput" placeholder="如 project_1" @keydown.enter.prevent="submit" />
+      <label for="bucketInput">Bucket（项目）:</label>
+      <input id="bucketInput" v-model="bucketInput" placeholder="如 project_1" @keydown.enter.prevent="submit" />
       <button type="button" @click="submit">进入</button>
       <button class="ghost" type="button" @click="listBuckets">列出 bucket</button>
     </div>
@@ -23,11 +23,11 @@
       <span v-else class="muted">（暂无 bucket，可直接在输入框输入新名字进入）</span>
     </div>
     <div class="row" style="margin-top:8px;">
-      <label>令牌:</label>
+      <label for="upToken">令牌:</label>
       <TokenField
         id="upToken"
         placeholder="你的 api_token 或管理员令牌（上传/下载/签名/删除通用）"
-        style="width:380px;"
+        class="browse-token"
       />
       <span class="muted">普通用户令牌由管理员发放；管理员令牌为 config.json 中的共享令牌（可做全部操作）</span>
     </div>
@@ -79,3 +79,10 @@ watch(initialBucket, (value) => {
   if (value) consumeInitialBucket()
 })
 </script>
+
+<style scoped>
+.browse-token {
+  box-sizing: border-box;
+  width: min(380px, 100%);
+}
+</style>
