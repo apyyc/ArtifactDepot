@@ -12,7 +12,7 @@ import {
   loadMore,
   openBucket,
 } from '../../src/stores/browse'
-import { settings } from '../../src/stores/session'
+import { setToken, settings } from '../../src/stores/session'
 
 function jsonResponse(data) {
   return new Response(JSON.stringify({ code: 0, message: 'success', data }), {
@@ -35,16 +35,55 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  setToken('')
   vi.unstubAllGlobals()
 })
 
 describe('browse store', () => {
   it('loads buckets', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse(['alpha', 'beta'])))
+    const fetchMock = vi.fn(async () => jsonResponse(['alpha', 'beta']))
+    vi.stubGlobal('fetch', fetchMock)
 
     await loadBuckets()
 
     expect(browseState.buckets).toEqual(['alpha', 'beta'])
+    expect(fetchMock.mock.calls[0][1].headers).not.toHaveProperty('Authorization')
+  })
+
+  it('uses the current bearer token for buckets and object pages', async () => {
+    setToken(' scoped-token ')
+    const fetchMock = vi.fn(async (url, options) => {
+      expect(options.headers.Authorization).toBe('Bearer scoped-token')
+      return url === '/api/buckets' ? jsonResponse(['demo']) : jsonResponse({ items: [] })
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    await openBucket('demo')
+
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(browseState.buckets).toEqual(['demo'])
+  })
+
+  it('discards list responses from the previous token', async () => {
+    setToken('old-token')
+    const responses = []
+    const fetchMock = vi.fn(async () => new Promise(resolve => responses.push(resolve)))
+    vi.stubGlobal('fetch', fetchMock)
+    const oldPage = openBucket('demo')
+    const oldBuckets = loadBuckets()
+    setToken('new-token')
+    expect(browseState.items).toEqual([])
+    expect(browseState.buckets).toEqual([])
+
+    fetchMock.mockImplementation(async () => jsonResponse(['new-bucket']))
+    await loadBuckets()
+    responses[0](jsonResponse({ items: [{ key: 'old-file' }] }))
+    responses[1](jsonResponse(['old-bucket']))
+    await Promise.all([oldPage, oldBuckets])
+
+    expect(browseState.items).toEqual([])
+    expect(browseState.buckets).toEqual(['new-bucket'])
+    expect(browseState.loading).toBe(false)
   })
 
   it('opens a bucket and paginates object lists', async () => {
