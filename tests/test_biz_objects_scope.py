@@ -1420,6 +1420,26 @@ def test_complete_scope_ownership_and_boundaries(ctx):
     assert (depot / "secret" / "admin.txt").read_bytes() == b"ADMIN"
 
 
+def test_complete_preserves_bound_target(ctx):
+    c, _, depot, _ = ctx
+    alice = _token(c, "alice", buckets=["demo"], prefixes={"demo": ["a/"]})
+    target = "a/bound.txt"
+    response = c.post("/api/objects/initiate", params={"token": alice},
+                      data={"bucket": "demo", "key": target, "size": "4"})
+    assert response.status_code == 200
+    uid = response.json()["data"]["upload_id"]
+    assert _chunk(c, alice, uid, 0, b"DATA").status_code == 200
+    before = _audit(depot)
+    assert _complete(c, alice, uid, "demo", "a/different.txt", 1).status_code == 400
+    assert _complete(c, ADMIN, uid, "other", target, 1).status_code == 400
+    assert not (depot / "demo" / "a" / "different.txt").exists()
+    assert not (depot / "other" / target).exists()
+    assert not (depot / "demo" / target).exists()
+    assert _audit(depot) == before
+    assert _complete(c, alice, uid, "demo", target, 1).status_code == 200
+    assert (depot / "demo" / target).read_bytes() == b"DATA"
+
+
 def test_complete_total_size_limit(ctx):
     """D：分片总大小超过 max_upload_mb → 413，不落盘、会话保留。"""
     c, cfg, depot, config = ctx

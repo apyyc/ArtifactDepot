@@ -2536,7 +2536,12 @@ def finalize_chunk_upload(upload_id: str, bucket: str, key: str, total_chunks: i
     - 进入合并、sha256、put_object 落盘阶段后的硬失败（磁盘满、I/O 异常、未知异常）
       以及成功，**清理**本次会话与合并临时文件，避免几十 GB 级残留长期占盘。
     """
-    d, _meta = _assert_session_access(upload_id, actor, is_admin)
+    d, meta = _assert_session_access(upload_id, actor, is_admin)
+    bound_bucket = meta.get("bucket")
+    bound_key = meta.get("key")
+    if ((bound_bucket and bucket != bound_bucket)
+            or (bound_key and validate_key(key) != validate_key(bound_key))):
+        raise HTTPException(400, detail="分片会话的 bucket/key 与合并目标不一致")
     max_chunks = _max_total_chunks()
     if not isinstance(total_chunks, int) or total_chunks < 1 or total_chunks > max_chunks:
         raise HTTPException(400,
