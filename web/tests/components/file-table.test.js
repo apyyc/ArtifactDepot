@@ -34,7 +34,7 @@ describe('FileTable', () => {
     expect(wrapper.find('td[title="https://example.test/source"]').text()).toContain('https://example.test')
   })
 
-  it('emits navigation, delete and pagination events', async () => {
+  it('emits navigation, file and directory actions, and pagination events', async () => {
     const wrapper = mount(FileTable, {
       props: { items, prefix: 'root', truncated: true, total: 5 },
     })
@@ -42,13 +42,13 @@ describe('FileTable', () => {
     const dirLinks = wrapper.findAll('a.dir')
     await dirLinks[0].trigger('click')
     await dirLinks[1].trigger('click')
-    const downloadLinks = wrapper.findAll('a').filter((link) => link.text() === '下载')
-    await downloadLinks[0].trigger('click')
-    await downloadLinks[1].trigger('click')
-    const presignLinks = wrapper.findAll('a').filter((link) => link.text() === '签名链接')
-    await presignLinks[0].trigger('click')
-    await presignLinks[1].trigger('click')
-    await wrapper.findAll('a').find((link) => link.text() === '删除').trigger('click')
+    const actionGroups = wrapper.findAll('.file-actions')
+    expect(actionGroups).toHaveLength(2)
+    for (const group of actionGroups) {
+      const buttons = group.findAll('button[type="button"]')
+      expect(buttons.map((button) => button.text())).toEqual(['下载', '签名链接', '删除'])
+      for (const button of buttons) await button.trigger('click')
+    }
     await wrapper.findAll('a').find((link) => link.text() === '加载更多').trigger('click')
 
     expect(wrapper.emitted('up')).toHaveLength(1)
@@ -58,6 +58,7 @@ describe('FileTable', () => {
     expect(wrapper.emitted('presign')[0]).toEqual(['dir/', 'dir'])
     expect(wrapper.emitted('presign')[1]).toEqual(['a.txt', 'file'])
     expect(wrapper.emitted('delete')[0]).toEqual(['dir/', 'dir'])
+    expect(wrapper.emitted('delete')[1]).toEqual(['a.txt', 'file'])
     expect(wrapper.emitted('load-more')).toHaveLength(1)
   })
 })
