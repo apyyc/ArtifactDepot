@@ -323,6 +323,49 @@ def _make_upload_file(tmp_path: Path, name: str = "big.bin") -> Path:
     return path
 
 
+@pytest.mark.parametrize("size", [3, UPLOAD_SIZE])
+def test_same_size_overwrite_conflict_is_not_success(server, tmp_path, size):
+    client = _client(server)
+    path = tmp_path / "conflict.bin"
+    key = f"conflicts/{size}.bin"
+    path.write_bytes(b"a" * size)
+    core.upload_file(client, str(path), BUCKET, key)
+    path.write_bytes(b"b" * size)
+
+    with pytest.raises(core.ApiError) as rejected:
+        core.upload_file(client, str(path), BUCKET, key, overwrite=False)
+
+    assert rejected.value.status == 409
+    assert _object_bytes(server, key) == b"a" * size
+    if size == UPLOAD_SIZE:
+        assert _state_file(path).exists()
+
+
+def test_uncertain_upload_requires_matching_remote_digest(server, tmp_path, monkeypatch):
+    client = _client(server)
+    path = tmp_path / "uncertain.bin"
+    path.write_bytes(b"old")
+    key = "conflicts/uncertain.bin"
+    direct = client.upload_direct
+
+    def lost_response(*args, **kwargs):
+        direct(*args, **kwargs)
+        raise core.ApiError(0, "connection lost")
+
+    monkeypatch.setattr(client, "upload_direct", lost_response)
+    result = core.upload_file(client, str(path), BUCKET, key)
+    assert result["sha256"] == _sha256_file(path)
+
+    def failed_upload(*args, **kwargs):
+        raise core.ApiError(0, "connection lost")
+
+    path.write_bytes(b"new")
+    monkeypatch.setattr(client, "upload_direct", failed_upload)
+    with pytest.raises(core.ApiError, match="connection lost"):
+        core.upload_file(client, str(path), BUCKET, key)
+    assert _object_bytes(server, key) == b"old"
+
+
 # ---------------------------------------------------------------------------
 # 1. 状态文件位置 / 0600 / upload_id；成功后删除
 # ---------------------------------------------------------------------------

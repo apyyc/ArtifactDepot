@@ -1228,6 +1228,21 @@ def _is_session_error(e: ApiError) -> bool:
         "分片会话" in e.detail or "upload_id" in e.detail or "缺少分片" in e.detail)
 
 
+def _confirm_upload(client: ArtifactDepotClient, bucket: str, key: str, size: int,
+                    digest: Callable[[], str], error: ApiError) -> Optional[dict]:
+    """仅在响应不确定时，用远端内容校验已落盘结果。"""
+    if error.status != 0 and not 500 <= error.status < 600:
+        return None
+    try:
+        remote = client.head(bucket, key)
+    except ApiError:
+        return None
+    if (remote and remote.get("size") == size and remote.get("sha256")
+            and remote["sha256"] == digest()):
+        return remote
+    return None
+
+
 def _notify(progress: Optional[ProgressCB], uploaded: int, total: int,
             speed: float, message: str) -> None:
     if progress:
@@ -1248,15 +1263,13 @@ def _upload_direct(client: ArtifactDepotClient, path: Path, stat: os.stat_result
     data = path.read_bytes()
     try:
         result = client.upload_direct(bucket, key, path.name, data, overwrite, source_url)
-    except ApiError as e:
-        # 响应丢失但服务端可能已落盘：用 head 核对
-        remote = client.head(bucket, key)
-        if remote is not None and int(remote.get("size", -1)) == size:
-            if log:
-                log("上传响应异常，但服务端已存在同大小对象，按成功处理")
-            result = remote
-        else:
-            raise e
+    except ApiError as error:
+        result = _confirm_upload(client, bucket, key, len(data),
+                                 lambda: hashlib.sha256(data).hexdigest(), error)
+        if result is None:
+            raise
+        if log:
+            log("上传响应异常，已核对远端文件的 SHA-256")
     _notify(progress, size, size, 0, "上传完成")
     if log:
         log(f"上传成功：{key}（{format_bytes(size)}）")
@@ -1387,13 +1400,12 @@ def _upload_chunked(client: ArtifactDepotClient, path: Path, stat: os.stat_resul
         log("全部分片已上传，等待服务端合并（大文件可能需要数分钟）…")
     try:
         result = client.complete(upload_id, bucket, key, total_chunks, overwrite, source_url)
-    except ApiError as e:
-        remote = client.head(bucket, key)
-        if remote is not None and int(remote.get("size", -1)) == size:
+    except ApiError as error:
+        result = _confirm_upload(client, bucket, key, size, lambda: _sha256_file(path), error)
+        if result is not None:
             if log:
-                log("complete 响应异常，但服务端已存在同大小对象，按成功处理")
-            result = remote
-        elif _is_session_error(e):
+                log("合并响应异常，已核对远端文件的 SHA-256")
+        elif _is_session_error(error):
             state.clear()
             raise SessionLost(
                 "服务端分片会话已失效或分片不完整；本地续传状态已清除，请重新开始上传。")
