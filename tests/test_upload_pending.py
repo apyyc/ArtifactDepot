@@ -54,9 +54,9 @@ def ctx(tmp_path, monkeypatch):
     storage.clear_upload_registry()
 
 
-def _token(c, user: str, scopes=None) -> str:
+def _token(c, user: str, scopes=None, **limits) -> str:
     r = c.post("/api/tokens", params={"token": ADMIN},
-               json={"user": user, "role": "custom", "scopes": scopes or SCOPES})
+               json={"user": user, "role": "custom", "scopes": scopes or SCOPES, **limits})
     assert r.status_code == 200, r.text
     return r.json()["data"]["token"]
 
@@ -142,6 +142,22 @@ def test_idle_seconds_marks_orphaned_session(ctx, monkeypatch):
     assert 7195 <= item["idle_seconds"] <= 7205
     assert item["received_bytes"] == CHUNK   # 断点分片仍然保留，可续传
     assert item["upload_id"] == uid
+
+
+def test_pending_sessions_respect_current_token_resource_scope(ctx):
+    c = ctx
+    alice = _token(c, "alice", allow_buckets=["demo"], allow_prefixes={"demo": ["dir"]})
+    alternate = _token(c, "alice", allow_buckets=["demo"], allow_prefixes={"demo": ["other"]})
+    first = _init(c, alice)
+    second = _init(c, alternate, key="other/half.bin")
+
+    for token, uid in ((alice, first), (alternate, second)):
+        payload = c.get("/api/objects/uploads", params={"token": token}).json()["data"]
+        assert payload["count"] == 1
+        assert payload["items"][0]["upload_id"] == uid
+
+    assert c.post("/api/objects/abort", data={"upload_id": first, "token": alternate}).status_code == 403
+    _chunk(c, alice, first, data=b"still writable")
 
 
 def test_cancel_pending_upload_removes_it(ctx):

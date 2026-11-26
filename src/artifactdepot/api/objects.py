@@ -745,6 +745,14 @@ def _parse_optional_int(raw, field: str):
     return val
 
 
+def _ensure_upload_target_scope(actor: Principal, scope: str, upload_id: str) -> None:
+    if actor.is_admin or not (actor.allow_buckets or actor.allow_prefixes):
+        return
+    session = storage.get_chunk_session(upload_id)
+    if session.get("bucket"):
+        ensure_scope(actor, scope, bucket=session["bucket"], key=session.get("key", ""))
+
+
 @router.post("/initiate")
 async def initiate_upload(request: Request,
                           actor: Principal = Depends(require_scope("upload:initiate"))):
@@ -774,6 +782,7 @@ async def initiate_upload(request: Request,
     info = None
     if resume:
         if upload_id:
+            _ensure_upload_target_scope(actor, "upload:initiate", upload_id)
             info = storage.validate_resume_session(
                 upload_id, owner=actor.actor, bucket=bucket, key=key,
                 size=size or 0, is_admin=actor.is_admin)
@@ -819,6 +828,7 @@ async def upload_chunk(
     tok = await extract_form_token(request) or token.strip()
     principal = await resolve_principal(tok)
     ensure_scope(principal, "upload:chunk")
+    _ensure_upload_target_scope(principal, "upload:chunk", upload_id)
     storage.touch_token(tok)
     # 先校验会话存在/归属，再读请求体；临时文件落在会话 .incoming（失败清理）
     incoming = storage.open_session_incoming(
@@ -863,6 +873,7 @@ async def complete_upload(
     tok = await extract_form_token(request) or token.strip()
     principal = await resolve_principal(tok)
     ensure_scope(principal, "upload:complete", bucket=bucket, key=key)
+    _ensure_upload_target_scope(principal, "upload:complete", upload_id)
     storage.touch_token(tok)
     result = storage.finalize_chunk_upload(
         upload_id, bucket, key, total_chunks,
@@ -881,12 +892,13 @@ async def list_pending_uploads(
         actor: Principal = Depends(require_scope("upload:abort"))):
     """列出**当前令牌**名下尚未完成的分片上传会话（网页「未完成上传」用）。
 
-    - 只返回 `actor.actor` 创建的会话，不跨 token（同一 token 同一身份才可见）；
+    - 只返回当前操作者创建且落在当前令牌资源范围内的会话；
     - 权限复用 `upload:abort`（能取消会话的令牌才能看到并清理自己的半成品），
       不新增权限点；该端点供网页 UI 内部使用，不进 OpenAPI，保持对外操作数不变；
     - 数据来自磁盘会话，页面刷新 / 服务重启后仍可显示；只返回相对信息，不暴露绝对路径。
     """
-    items = storage.list_owner_sessions(actor.actor)
+    items = [item for item in storage.list_owner_sessions(actor.actor)
+             if resource_allowed(actor, item["bucket"], item["key"])]
     return {"code": 0, "message": "success", "data": {"items": items, "count": len(items)}}
 
 
@@ -900,6 +912,7 @@ async def abort_upload(
     tok = await extract_form_token(request) or token.strip()
     principal = await resolve_principal(tok)
     ensure_scope(principal, "upload:abort")
+    _ensure_upload_target_scope(principal, "upload:abort", upload_id)
     storage.touch_token(tok)
     result = storage.abort_chunk_session(
         upload_id, actor=principal.actor, is_admin=principal.is_admin)
