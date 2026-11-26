@@ -535,15 +535,23 @@ class BrowseTab(ttk.Frame):
     # ---------------- UI ----------------
     def _build(self):
         self.columnconfigure(0, weight=1)
-        self.rowconfigure(3, weight=1)
+        self.rowconfigure(2, weight=1)
+        nav = ttk.Frame(self, style="Panel.TFrame", padding=(12, 6))
+        nav.grid(row=0, column=0, sticky="ew", pady=(0, 8))
+        self._build_bucket_bar(nav)
+        self._build_directory_bar(nav)
+        self._build_upload_panel()
+        self._build_file_table()
+        self._build_file_actions()
 
-        bar = ttk.Frame(self, style="Panel.TFrame", padding=(12, 8))
-        bar.grid(row=0, column=0, sticky="ew", pady=(0, 8))
+    def _build_bucket_bar(self, parent):
+        bar = ttk.Frame(parent, style="Panel.TFrame")
+        bar.pack(fill="x", pady=(0, 6))
         ttk.Label(bar, text="存储桶", style="Panel.TLabel").pack(side="left")
         self.bucket_combo = ttk.Combobox(bar, textvariable=self.bucket_var, width=24)
         self.bucket_combo.pack(side="left", padx=(8, 8))
         self.bucket_combo.bind("<Return>", lambda e: self.open_bucket())
-        ttk.Button(bar, text="进入 / 刷新", style="Accent.TButton",
+        ttk.Button(bar, text="进入存储桶", style="Accent.TButton",
                    command=self.open_bucket).pack(side="left")
         ttk.Button(bar, text="列出存储桶", style="Ghost.TButton",
                    command=self.load_buckets).pack(side="left", padx=6)
@@ -552,65 +560,81 @@ class BrowseTab(ttk.Frame):
         self.bucket_info = ttk.Label(bar, text="", style="PanelMuted.TLabel")
         self.bucket_info.pack(side="right")
 
-        nav = ttk.Frame(self, style="Panel.TFrame", padding=(12, 8))
-        nav.grid(row=1, column=0, sticky="ew", pady=(0, 8))
-        self.path_label = ttk.Label(nav, text="（未选择 bucket）", style="Panel.TLabel")
-        self.path_label.pack(side="left")
-        ttk.Button(nav, text="上一级", style="Ghost.TButton",
-                   command=self.go_up).pack(side="left", padx=(12, 0))
-        ttk.Button(nav, text="新建目录", style="Ghost.TButton",
+    def _build_directory_bar(self, parent):
+        bar = ttk.Frame(parent, style="Panel.TFrame")
+        bar.pack(fill="x")
+        actions = ttk.Frame(bar, style="Panel.TFrame")
+        actions.pack(side="right", padx=(12, 0))
+        ttk.Button(actions, text="上一级", style="Ghost.TButton",
+                   command=self.go_up).pack(side="left")
+        ttk.Button(actions, text="新建目录", style="Ghost.TButton",
                    command=self.mkdir).pack(side="left", padx=6)
-        ttk.Button(nav, text="下载本目录", style="Ghost.TButton",
-                   command=self.download_current).pack(side="left")
-        ttk.Button(nav, text="清空本目录文件", style="Danger.TButton",
-                   command=lambda: self.bulk_delete("files")).pack(side="left", padx=(10, 0))
-        ttk.Button(nav, text="删除本目录全部内容", style="Danger.TButton",
-                   command=lambda: self.bulk_delete("all")).pack(side="left", padx=6)
+        self.download_dir_btn = ttk.Button(actions, text="下载本目录", style="Ghost.TButton",
+                                           command=self.download_current)
+        self.download_dir_btn.pack(side="left")
+        ttk.Button(actions, text="清空本目录文件", style="Danger.TButton",
+                   command=lambda: self.bulk_delete("files")).pack(side="left", padx=(16, 0))
+        ttk.Button(actions, text="删除本目录全部内容", style="Danger.TButton",
+                   command=lambda: self.bulk_delete("all")).pack(side="left", padx=(6, 0))
+        ttk.Label(bar, text="位置", style="PanelMuted.TLabel").pack(side="left", padx=(0, 8))
+        self.path_var = tk.StringVar(value="（未选择存储桶）")
+        ttk.Entry(bar, textvariable=self.path_var, state="readonly", width=16).pack(
+            side="left", fill="x", expand=True)
 
-        up = ttk.LabelFrame(self, text=" 上传文件 ", padding=10)
-        up.grid(row=2, column=0, sticky="ew", pady=(0, 8))
-        up.columnconfigure(1, weight=1)
-        ttk.Label(up, text="来源 URL", style="Panel.TLabel").grid(row=0, column=0, sticky="w")
-        ttk.Entry(up, textvariable=self.source_var).grid(row=0, column=1, sticky="ew", padx=8)
-        ttk.Label(up, text="并发数", style="Panel.TLabel").grid(row=0, column=2, sticky="w")
-        ttk.Spinbox(up, from_=1, to=10, width=5,
+    def _build_upload_panel(self):
+        up = ttk.Frame(self, style="Panel.TFrame", padding=(12, 6))
+        up.grid(row=1, column=0, sticky="ew", pady=(0, 8))
+        up.columnconfigure(0, weight=1)
+
+        fields = ttk.Frame(up, style="Panel.TFrame")
+        fields.grid(row=0, column=0, columnspan=2, sticky="ew")
+        fields.columnconfigure(1, weight=1)
+        ttk.Label(fields, text="来源 URL", style="Panel.TLabel").grid(row=0, column=0, sticky="w")
+        ttk.Entry(fields, textvariable=self.source_var).grid(row=0, column=1, sticky="ew", padx=8)
+        ttk.Label(fields, text="上传并发", style="Panel.TLabel").grid(row=0, column=2, sticky="w")
+        ttk.Spinbox(fields, from_=1, to=10, width=5,
                     textvariable=self.concurrency_var).grid(row=0, column=3, padx=(6, 10))
-        ttk.Button(up, text="选择文件…", command=self.choose_files).grid(row=0, column=4)
-        ttk.Button(up, text="开始上传", style="Accent.TButton",
-                   command=self.start_upload).grid(row=0, column=5, padx=6)
-        self.pause_upload_btn = ttk.Button(
-            up, text="暂停上传", style="Ghost.TButton",
-            command=self.pause_upload, state="disabled")
-        self.pause_upload_btn.grid(row=0, column=6)
-        self.resume_upload_btn = ttk.Button(
-            up, text="继续上传", style="Ghost.TButton",
-            command=self.resume_upload, state="disabled")
-        self.resume_upload_btn.grid(row=0, column=7, padx=6)
-        ttk.Button(up, text="取消", style="Ghost.TButton",
-                   command=self.cancel_upload).grid(row=0, column=8)
-        ttk.Button(up, text="清空队列", style="Ghost.TButton",
-                   command=self.clear_queue).grid(row=0, column=9, padx=(6, 0))
+        ttk.Button(fields, text="选择文件…", command=self.choose_files).grid(row=0, column=4)
+        self.start_upload_btn = ttk.Button(fields, text="开始上传", style="Accent.TButton",
+                                           command=self.start_upload)
+        self.start_upload_btn.grid(row=0, column=5, padx=(6, 0))
+
         opts = ttk.Frame(up, style="Panel.TFrame")
-        opts.grid(row=1, column=0, columnspan=10, sticky="w", pady=(6, 4))
+        opts.grid(row=1, column=0, columnspan=2, sticky="ew", pady=(6, 4))
         ttk.Checkbutton(opts, text="覆盖同名文件", variable=self.overwrite_var,
                         style="Panel.TCheckbutton").pack(side="left")
         ttk.Checkbutton(opts, text="断点续传", variable=self.resume_var,
                         style="Panel.TCheckbutton").pack(side="left", padx=14)
-        self.upload_hint = ttk.Label(opts, text="支持多选；大文件自动分片；失败/暂停可续传",
-                                     style="PanelMuted.TLabel")
-        self.upload_hint.pack(side="left", padx=12)
+        transfer = ttk.Frame(opts, style="Panel.TFrame")
+        transfer.pack(side="right")
+        self.pause_upload_btn = ttk.Button(transfer, text="暂停上传", style="Ghost.TButton",
+                                           command=self.pause_upload, state="disabled")
+        self.pause_upload_btn.pack(side="left")
+        self.resume_upload_btn = ttk.Button(transfer, text="继续上传", style="Ghost.TButton",
+                                            command=self.resume_upload, state="disabled")
+        self.resume_upload_btn.pack(side="left", padx=6)
+        self.cancel_upload_btn = ttk.Button(transfer, text="取消上传", style="Ghost.TButton",
+                                            command=self.cancel_upload, state="disabled")
+        self.cancel_upload_btn.pack(side="left")
+        self.clear_queue_btn = ttk.Button(transfer, text="清理已结束", style="Ghost.TButton",
+                                          command=self.clear_queue)
+        self.clear_queue_btn.pack(side="left", padx=(12, 0))
+
         self.queue_tree = ttk.Treeview(up, columns=("name", "size", "progress", "status"),
-                                       show="headings", height=3)
+                                       show="headings", height=1)
         for col, text, width in (("name", "文件", 360), ("size", "大小", 100),
                                  ("progress", "进度", 80), ("status", "状态", 220)):
             self.queue_tree.heading(col, text=text)
             self.queue_tree.column(col, width=width, anchor="w")
-        self.queue_tree.grid(row=2, column=0, columnspan=10, sticky="ew")
-        self.upload_progress = ttk.Progressbar(up, mode="determinate", maximum=100)
-        self.upload_progress.grid(row=3, column=0, columnspan=10, sticky="ew", pady=(6, 0))
+        self.queue_tree.grid(row=2, column=0, sticky="ew", pady=(2, 0))
+        self.queue_scrollbar = make_scrollbar(up, self.queue_tree.yview)
+        self.queue_scrollbar.grid(row=2, column=1, sticky="ns", pady=(2, 0))
+        self.queue_tree.configure(yscrollcommand=self.queue_scrollbar.set)
+        self._render_queue()
 
+    def _build_file_table(self):
         table_box = ttk.Frame(self, style="Panel.TFrame")
-        table_box.grid(row=3, column=0, sticky="nsew")
+        table_box.grid(row=2, column=0, sticky="nsew")
         table_box.columnconfigure(0, weight=1)
         table_box.rowconfigure(0, weight=1)
         cols = ("name", "size", "time", "source", "uploader")
@@ -620,7 +644,7 @@ class BrowseTab(ttk.Frame):
                 ("time", "时间", 160, "w"), ("source", "来源", 210, "w"),
                 ("uploader", "上传者", 120, "w")):
             self.tree.heading(col, text=text)
-            self.tree.column(col, width=width, anchor=anchor)
+            self.tree.column(col, width=width, anchor=anchor, stretch=(col in ("name", "source")))
         self.tree.grid(row=0, column=0, sticky="nsew")
         vs = make_scrollbar(table_box, self.tree.yview)
         vs.grid(row=0, column=1, sticky="ns")
@@ -629,42 +653,48 @@ class BrowseTab(ttk.Frame):
         self.tree.bind("<<TreeviewSelect>>", lambda e: self._update_actions())
         self.tree.bind("<Double-1>", lambda e: self._on_double())
 
-        actions = ttk.Frame(self, style="Panel.TFrame", padding=(12, 8))
-        actions.grid(row=4, column=0, sticky="ew", pady=(8, 0))
-        self.enter_btn = ttk.Button(actions, text="进入目录", style="Ghost.TButton",
+    def _build_file_actions(self):
+        actions = ttk.Frame(self, style="Panel.TFrame", padding=(12, 6))
+        actions.grid(row=3, column=0, sticky="ew", pady=(8, 0))
+        selection = ttk.Frame(actions, style="Panel.TFrame")
+        selection.pack(fill="x")
+        self.enter_btn = ttk.Button(selection, text="进入目录", style="Ghost.TButton",
                                     command=self.enter_selected, state="disabled")
         self.enter_btn.pack(side="left")
-        self.download_btn = ttk.Button(actions, text="下载", style="Ghost.TButton",
+        self.download_btn = ttk.Button(selection, text="下载", style="Ghost.TButton",
                                        command=self.download_selected, state="disabled")
         self.download_btn.pack(side="left", padx=6)
-        ttk.Label(actions, text="下载并发", style="PanelMuted.TLabel").pack(
-            side="left", padx=(4, 0))
-        self.download_conc_spin = ttk.Spinbox(
-            actions, from_=1, to=16, width=4,
-            textvariable=self.download_concurrency_var)
-        self.download_conc_spin.pack(side="left", padx=(4, 8))
-        self.download_pause_btn = ttk.Button(
-            actions, text="暂停下载", style="Ghost.TButton",
-            command=self.pause_download, state="disabled")
-        self.download_pause_btn.pack(side="left", padx=(0, 4))
-        self.download_resume_btn = ttk.Button(
-            actions, text="继续下载", style="Ghost.TButton",
-            command=self.resume_download, state="disabled")
-        self.download_resume_btn.pack(side="left", padx=(0, 6))
-        self.download_cancel_btn = ttk.Button(
-            actions, text="取消下载", style="Ghost.TButton",
-            command=self.cancel_download, state="disabled")
-        self.download_cancel_btn.pack(side="left", padx=(0, 6))
-        self.presign_btn = ttk.Button(actions, text="签名链接", style="Ghost.TButton",
+        self.presign_btn = ttk.Button(selection, text="签名链接", style="Ghost.TButton",
                                       command=self.presign_selected, state="disabled")
         self.presign_btn.pack(side="left")
-        self.delete_btn = ttk.Button(actions, text="删除", style="Danger.TButton",
+        self.delete_btn = ttk.Button(selection, text="删除", style="Danger.TButton",
                                      command=self.delete_selected, state="disabled")
-        self.delete_btn.pack(side="left", padx=6)
-        ttk.Button(actions, text="加载更多", style="Ghost.TButton",
-                   command=self.load_more).pack(side="left")
-        self.page_info = ttk.Label(actions, text="", style="PanelMuted.TLabel")
-        self.page_info.pack(side="right")
+        self.delete_btn.pack(side="left", padx=(12, 0))
+        self.load_more_btn = ttk.Button(selection, text="加载更多", style="Ghost.TButton",
+                                        command=self.load_more, state="disabled")
+        self.load_more_btn.pack(side="right")
+        self.page_info = ttk.Label(selection, text="", style="PanelMuted.TLabel")
+        self.page_info.pack(side="right", padx=(0, 8))
+
+        transfer = ttk.Frame(actions, style="Panel.TFrame")
+        transfer.pack(fill="x", pady=(6, 0))
+        ttk.Label(transfer, text="下载并发", style="PanelMuted.TLabel").pack(side="left")
+        self.download_conc_spin = ttk.Spinbox(
+            transfer, from_=1, to=16, width=4,
+            textvariable=self.download_concurrency_var)
+        self.download_conc_spin.pack(side="left", padx=(6, 12))
+        self.download_pause_btn = ttk.Button(
+            transfer, text="暂停下载", style="Ghost.TButton",
+            command=self.pause_download, state="disabled")
+        self.download_pause_btn.pack(side="left")
+        self.download_resume_btn = ttk.Button(
+            transfer, text="继续下载", style="Ghost.TButton",
+            command=self.resume_download, state="disabled")
+        self.download_resume_btn.pack(side="left", padx=6)
+        self.download_cancel_btn = ttk.Button(
+            transfer, text="取消下载", style="Ghost.TButton",
+            command=self.cancel_download, state="disabled")
+        self.download_cancel_btn.pack(side="left")
 
     # ---------------- 基础数据 ----------------
     def client(self):
@@ -772,7 +802,8 @@ class BrowseTab(ttk.Frame):
         self.total = int(data.get("total") or len(self.items))
         self.truncated = bool(data.get("truncated"))
         self.prefix = str(data.get("prefix") if data.get("prefix") is not None else self.prefix)
-        self.path_label.config(text=f"{self.bucket_var.get().strip()} / {self.prefix + '/' if self.prefix else ''}")
+        location = f"{self.bucket_var.get().strip()} /"
+        self.path_var.set(f"{location} {self.prefix}/" if self.prefix else location)
         shown = len(self.items)
         self.page_info.config(text=f"已显示 {shown} / {self.total}" + ("（可加载更多）" if self.truncated else ""))
         self._update_actions()
@@ -801,8 +832,10 @@ class BrowseTab(ttk.Frame):
         self.enter_btn.config(state="normal" if is_dir else "disabled")
         self.download_btn.config(
             state="normal" if (item and not self.downloading) else "disabled")
+        self.download_dir_btn.config(state="disabled" if self.downloading else "normal")
         self.presign_btn.config(state="normal" if is_file else "disabled")
         self.delete_btn.config(state="normal" if item else "disabled")
+        self.load_more_btn.config(state="normal" if self.truncated else "disabled")
 
     def _on_double(self):
         item = self.selected()
@@ -972,12 +1005,11 @@ class BrowseTab(ttk.Frame):
 
     def _refresh_download_pause_buttons(self) -> None:
         """按「下载中 / 是否分片并发 / 是否已暂停」切换暂停与继续按钮。"""
-        running = bool(self.downloading)
+        running = self.downloading and not self._dl_cancelling
         paused = running and self.download_pause.is_set()
         can_pause = running and self._dl_parallel and not paused
         self.download_pause_btn.config(state="normal" if can_pause else "disabled")
-        self.download_resume_btn.config(
-            state="normal" if (running and paused) else "disabled")
+        self.download_resume_btn.config(state="normal" if paused else "disabled")
 
     def pause_download(self) -> None:
         """暂停分片下载：已下载分片保留，当前分片结束后不再取新分片。"""
@@ -1131,6 +1163,12 @@ class BrowseTab(ttk.Frame):
             for q in self.queue:
                 self.queue_tree.insert("", "end", iid=q["path"], values=(
                     q["name"], fmt_size(q["size"]), f"{q['pct']}%", q["status"]))
+            has_items = bool(self.queue)
+        for widget in (self.queue_tree, self.queue_scrollbar):
+            if has_items:
+                widget.grid()
+            else:
+                widget.grid_remove()
 
     def _queue_update(self, q):
         try:
@@ -1139,11 +1177,14 @@ class BrowseTab(ttk.Frame):
         except Exception:
             self._render_queue()
 
-    def _refresh_upload_pause_buttons(self) -> None:
-        """按「上传中 / 是否分片 / 是否已暂停」切换暂停与继续按钮。"""
-        running = bool(self.uploading)
-        paused = running and self.pause_event.is_set()
-        can_pause = running and self._upload_has_chunked and not paused
+    def _update_upload_actions(self) -> None:
+        """根据上传阶段更新队列和传输按钮。"""
+        active = self.uploading and not self.cancel_event.is_set()
+        paused = active and self.pause_event.is_set()
+        can_pause = active and self._upload_has_chunked and not paused
+        self.start_upload_btn.config(state="disabled" if self.uploading else "normal")
+        self.clear_queue_btn.config(state="disabled" if self.uploading else "normal")
+        self.cancel_upload_btn.config(state="normal" if active else "disabled")
         self.pause_upload_btn.config(state="normal" if can_pause else "disabled")
         self.resume_upload_btn.config(state="normal" if paused else "disabled")
 
@@ -1174,8 +1215,7 @@ class BrowseTab(ttk.Frame):
         self.pause_event.clear()
         self._upload_has_chunked = any(
             int(q.get("size") or 0) > core.CHUNK_SIZE for q in pending)
-        self._refresh_upload_pause_buttons()
-        self.upload_progress["value"] = 0
+        self._update_upload_actions()
         self.app.set_status(f"开始上传 {len(pending)} 个文件，目标 {bucket} / {self.prefix or '/'}")
 
         client = self.client()
@@ -1232,8 +1272,7 @@ class BrowseTab(ttk.Frame):
         self.uploading = False
         self.pause_event.clear()
         self._upload_has_chunked = False
-        self.upload_progress["value"] = 0
-        self._refresh_upload_pause_buttons()
+        self._update_upload_actions()
         with self.queue_lock:
             ok = sum(1 for q in self.queue if q["status"] == "成功")
             bad = [q for q in self.queue if str(q["status"]).startswith("失败")]
@@ -1256,7 +1295,7 @@ class BrowseTab(ttk.Frame):
                 if q["status"] in ("上传中", "等待中"):
                     q["status"] = "已暂停"
         self._render_queue()
-        self._refresh_upload_pause_buttons()
+        self._update_upload_actions()
         self.app.set_status("已暂停上传（当前分片完成后停止）；已传分片保留，点「继续上传」恢复")
 
     def resume_upload(self):
@@ -1271,14 +1310,14 @@ class BrowseTab(ttk.Frame):
                 if q["status"] == "已暂停":
                     q["status"] = "上传中"
         self._render_queue()
-        self._refresh_upload_pause_buttons()
+        self._update_upload_actions()
         self.app.set_status("继续上传…")
 
     def cancel_upload(self):
         if self.uploading:
             self.pause_event.clear()
             self.cancel_event.set()
-            self._refresh_upload_pause_buttons()
+            self._update_upload_actions()
             self.app.set_status("已请求取消上传（当前分片完成后停止；已传分片保留可续传）")
 
 
