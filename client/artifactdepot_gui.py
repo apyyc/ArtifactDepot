@@ -502,6 +502,7 @@ class BrowseTab(ttk.Frame):
         self.total = 0
         self.truncated = False
         self._page_request = None
+        self._allowed_prefixes = ()
         self.cancel_event = threading.Event()
         self.uploading = False
         self.queue_lock = threading.Lock()
@@ -530,7 +531,8 @@ class BrowseTab(ttk.Frame):
         self._dl_last_bytes = 0
         self._build()
         self.bucket_var.trace_add("write", self._reset_navigation)
-        self.app.server_var.trace_add("write", self._on_server_changed)
+        self.app.server_var.trace_add("write", self._reset_connection_view)
+        self.app.token_var.trace_add("write", self._reset_connection_view)
         self.load_buckets()
         self.load_upload_config()
 
@@ -580,8 +582,9 @@ class BrowseTab(ttk.Frame):
                    command=lambda: self.bulk_delete("all")).pack(side="left", padx=(6, 0))
         ttk.Label(bar, text="位置", style="PanelMuted.TLabel").pack(side="left", padx=(0, 8))
         self.path_var = tk.StringVar(value="（未选择存储桶）")
-        ttk.Entry(bar, textvariable=self.path_var, state="readonly", width=16).pack(
-            side="left", fill="x", expand=True)
+        self.path_combo = ttk.Combobox(bar, textvariable=self.path_var, state="readonly", width=16)
+        self.path_combo.pack(side="left", fill="x", expand=True)
+        self.path_combo.bind("<<ComboboxSelected>>", self._select_allowed_prefix)
 
     def _build_upload_panel(self):
         up = ttk.Frame(self, style="Panel.TFrame", padding=(12, 6))
@@ -739,7 +742,8 @@ class BrowseTab(ttk.Frame):
         client = self.client()
 
         def apply(buckets, error):
-            if client.server != self.client().server:
+            current = self.client()
+            if (client.server, client.token) != (current.server, current.token):
                 return
             if error is not None:
                 self.app.set_status(f"加载存储桶失败：{error}")
@@ -759,13 +763,14 @@ class BrowseTab(ttk.Frame):
 
         threading.Thread(target=work, daemon=True).start()
 
-    def _on_server_changed(self, *_):
+    def _reset_connection_view(self, *_):
         self.bucket_combo["values"] = ()
         self.bucket_info.config(text="")
         self._reset_navigation()
 
     def _reset_navigation(self, *_):
         self._page_request = None
+        self._allowed_prefixes = ()
         self.prefix = ""
         self._clear_listing()
         self._update_actions()
@@ -781,14 +786,20 @@ class BrowseTab(ttk.Frame):
     def _update_path(self):
         bucket = self.bucket_var.get().strip()
         location = f"{bucket} /" if bucket else "（未选择存储桶）"
+        self.path_combo["values"] = [f"{location} {prefix}/" for prefix in self._allowed_prefixes]
         self.path_var.set(f"{location} {self.prefix}/" if self.prefix else location)
+
+    def _select_allowed_prefix(self, _event):
+        index = self.path_combo.current()
+        if index >= 0:
+            self.enter_dir(self._allowed_prefixes[index])
 
     def open_bucket(self):
         bucket = self.bucket_var.get().strip()
         if not bucket:
             messagebox.showwarning("缺少 bucket", "请填写或选择 bucket", parent=self)
             return
-        self.prefix = ""
+        self.prefix = self._allowed_prefixes[0] if self._allowed_prefixes else ""
         self.refresh()
 
     def refresh(self):
@@ -810,24 +821,39 @@ class BrowseTab(ttk.Frame):
         self.page_info.config(text="正在加载…")
         self._update_actions()
 
-        def finish(data, error):
+        def finish(data, error, prefixes=()):
             if self._page_request is not request:
                 return
             self._page_request = None
             if error is None:
+                if prefixes:
+                    self._allowed_prefixes = prefixes
+                    self.prefix = prefixes[0]
                 self._apply_page(data)
             else:
                 self.page_info.config(text="加载失败，可重试")
                 self._update_actions()
                 self.app.show_error(error)
 
+        def fetch():
+            try:
+                return client.list_objects(bucket, prefix, limit=200, offset=offset), ()
+            except core.ApiError as error:
+                if error.status != 403 or prefix or not client.token:
+                    raise
+                identity = client.check()
+                prefixes = tuple((identity.get("allow_prefixes") or {}).get(bucket, ()))
+                if not identity.get("valid") or not prefixes:
+                    raise
+                return client.list_objects(bucket, prefixes[0], limit=200), prefixes
+
         def work():
             try:
-                data = client.list_objects(bucket, prefix, limit=200, offset=offset)
+                data, prefixes = fetch()
             except Exception as error:
                 self.app.root.after(0, finish, None, error)
             else:
-                self.app.root.after(0, finish, data, None)
+                self.app.root.after(0, finish, data, None, prefixes)
 
         threading.Thread(target=work, daemon=True).start()
 
@@ -900,11 +926,13 @@ class BrowseTab(ttk.Frame):
         self.refresh()
 
     def go_up(self):
-        parts = [p for p in self.prefix.split("/") if p]
-        if parts:
-            parts.pop()
-        self.prefix = "/".join(parts)
-        self.refresh()
+        if not self.prefix:
+            return
+        parent = self.prefix.rpartition("/")[0]
+        if self._allowed_prefixes and not any(
+                parent == root or parent.startswith(root + "/") for root in self._allowed_prefixes):
+            return
+        self.enter_dir(parent)
 
     # ---------------- 目录操作 ----------------
     def mkdir(self):

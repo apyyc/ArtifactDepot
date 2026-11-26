@@ -117,3 +117,41 @@ def test_connection_and_bucket_failures_show_feedback(desktop, monkeypatch):
     app.browse.load_buckets()
     run_worker()
     assert app.status_var.get() == "加载存储桶失败：offline"
+
+
+def test_opens_and_switches_between_allowed_prefixes(desktop, monkeypatch):
+    app, workers, run_worker = desktop
+    browse = app.browse
+    calls = []
+    errors = []
+    monkeypatch.setattr(app, "show_error", errors.append)
+    api = gui.core.ArtifactDepotClient
+    monkeypatch.setattr(api, "check", lambda _client: {
+        "valid": True, "allow_prefixes": {"demo": ["department/team", "other"]},
+    })
+
+    def list_objects(_client, bucket, prefix, *, limit, offset=0):
+        calls.append(prefix)
+        if not prefix:
+            raise gui.core.ApiError(403, "root not allowed")
+        return {"prefix": prefix, "items": []}
+
+    monkeypatch.setattr(api, "list_objects", list_objects)
+    app.token_var.set("scoped-token")
+    browse.bucket_var.set("demo")
+    browse.open_bucket()
+    run_worker()
+    assert calls == ["", "department/team"]
+    assert browse.path_var.get() == "demo / department/team/"
+    assert browse.path_combo["values"] == ("demo / department/team/", "demo / other/")
+    browse.go_up()
+    assert not workers
+
+    browse.path_combo.current(1)
+    browse._select_allowed_prefix(None)
+    run_worker()
+    assert calls[-1] == "other"
+    assert browse.path_var.get() == "demo / other/"
+    assert not errors
+    app.token_var.set("another-token")
+    assert not browse.path_combo["values"]
