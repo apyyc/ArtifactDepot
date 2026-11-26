@@ -156,7 +156,7 @@ HEAD /api/objects/download
 
 - 单区间 `Range` → `206` + `Content-Range`；不可满足 → `416`；多区间全部可满足 → `206 multipart/byteranges`，任一段越界 → `416`。
 - `ETag`：有清单记录为 SHA-256 强 ETag，否则为 `"size-mtime"`；`If-None-Match` 命中 → `304`。
-- `HEAD` 返回 `Content-Length`、`Accept-Ranges: bytes`、`ETag`、`Content-Disposition`，无响应体；对象不存在 `404`。
+- `HEAD` 返回 `Content-Length`、`Accept-Ranges: bytes`、`ETag`、`Content-Disposition`，无响应体；对象不存在 `404`。有效签名的 `HEAD` 和 `304` 响应均不消耗下载次数。
 - 无效/不存在/与资源不符的 `link`（包括只给 `tk` 不给 `link`）→ `401`，不泄露对象是否存在；
   链接有效但对象不存在 → `404`。
 

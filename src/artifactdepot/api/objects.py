@@ -335,6 +335,7 @@ async def download(
     3. 否则 → token 必须含 object:download 且资源范围允许
     """
     p = storage.object_path(bucket, key)
+    is_head = request.method == "HEAD"
 
     if link is not None or tk is not None:
         if link is None or not str(link):
@@ -346,14 +347,10 @@ async def download(
             return await _download_dir_link(request, bucket, key, link or "", tk or "")
         # 文件链接：先做**不消费**的链接校验（tk/作废/过期/次数/registry 的 bucket-key 匹配），
         # 避免把「bucket/key 被篡改」报成 404（会泄露对象是否存在），也避免 404 时扣次数。
-        ok, _entry, err = storage.inspect_signed_link(link or "", tk or "", bucket, key)
+        ok, entry, err = storage.inspect_signed_link(link, tk or "", bucket, key)
         if not ok:
             raise HTTPException(401, detail=err)
-        if not p.is_file():
-            raise HTTPException(404, detail=f"对象不存在：{bucket}/{key}")
-        ok, actor, err = storage.consume_signed_link(link or "", tk or "", bucket, key)
-        if not ok:
-            raise HTTPException(401, detail=err)
+        actor = entry.get("created_by") or ""
     elif expires is not None or sig is not None:
         if not storage.verify_signature(bucket, key, expires or "", sig or ""):
             raise HTTPException(401, detail="签名无效或已过期")
@@ -372,7 +369,7 @@ async def download(
     etag = storage.object_etag(bucket, key)
     if _etag_matches(request.headers.get("if-none-match", ""), etag):
         extra = {"not_modified": True}
-        if request.method.upper() == "HEAD":
+        if is_head:
             extra["head"] = True
         storage.audit("download", bucket, key, actor=actor, ip=_client_ip(request),
                       size=0, public_ip=_public_ip(request), extra=extra)
@@ -386,7 +383,12 @@ async def download(
     public_ip = _public_ip(request)
     range_header = request.headers.get("range", "").strip()
 
-    if request.method.upper() == "HEAD":
+    if link is not None and not is_head:
+        ok, actor, err = storage.consume_signed_link(link, tk or "", bucket, key)
+        if not ok:
+            raise HTTPException(401, detail=err)
+
+    if is_head:
         # 分块下载的元信息探测：只返回头（Content-Length/Accept-Ranges/ETag），不算一次下载
         storage.audit("download", bucket, key, actor=actor, ip=ip, size=0,
                       public_ip=public_ip, extra={"head": True})

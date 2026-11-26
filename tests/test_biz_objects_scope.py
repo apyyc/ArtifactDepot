@@ -527,6 +527,21 @@ def test_download_signed_link_edge_cases(ctx):
     assert r.status_code == 401 and "已过期" in _detail(r)
 
 
+def test_file_link_head_and_not_modified_do_not_consume(ctx):
+    c, _, depot, _ = ctx
+    _seed(c)
+    link = _link(c, ADMIN, "demo", "a/x.txt", mode="count", count=1)["url"]
+    head = c.head(link)
+    assert head.status_code == 200
+    assert head.content == b""
+    assert head.headers["content-length"] == "3"
+    assert c.get(link, headers={"If-None-Match": head.headers["etag"]}).status_code == 304
+    assert _links(depot)[-1]["remaining"] == 1
+    assert c.get(link).content == b"AAA"
+    assert _links(depot)[-1]["remaining"] == 0
+    assert c.head(link).status_code == 401
+
+
 def test_download_conditional_request_records_audit(ctx):
     """F：If-None-Match 命中返回 304 并记录 not_modified 审计（不重复传输）。"""
     c, _, depot, _ = ctx
