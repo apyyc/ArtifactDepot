@@ -499,9 +499,9 @@ class BrowseTab(ttk.Frame):
         self.bucket_var = tk.StringVar()
         self.prefix = ""
         self.items = []
-        self.offset = 0
         self.total = 0
         self.truncated = False
+        self._page_request = None
         self.cancel_event = threading.Event()
         self.uploading = False
         self.queue_lock = threading.Lock()
@@ -529,6 +529,8 @@ class BrowseTab(ttk.Frame):
         self._dl_last_time = 0.0
         self._dl_last_bytes = 0
         self._build()
+        self.bucket_var.trace_add("write", self._reset_navigation)
+        self.app.server_var.trace_add("write", self._on_server_changed)
         self.load_buckets()
         self.load_upload_config()
 
@@ -735,19 +737,51 @@ class BrowseTab(ttk.Frame):
 
     def load_buckets(self):
         client = self.client()
+
+        def apply(buckets, error):
+            if client.server != self.client().server:
+                return
+            if error is not None:
+                self.app.set_status(f"加载存储桶失败：{error}")
+                return
+            self.bucket_combo["values"] = buckets
+            if not self.bucket_var.get().strip() and buckets:
+                self.bucket_var.set(buckets[0])
+            self.bucket_info.config(text=f"{len(buckets)} 个存储桶")
+
         def work():
             try:
                 buckets = client.list_buckets()
-            except Exception as e:
-                self.app.root.after(0, lambda: self.app.set_status(f"加载 bucket 失败：{e}"))
-                return
-            def apply():
-                self.bucket_combo["values"] = buckets
-                if not self.bucket_var.get().strip() and buckets:
-                    self.bucket_var.set(buckets[0])
-                self.bucket_info.config(text=f"{len(buckets)} 个 bucket")
-            self.app.root.after(0, apply)
+            except Exception as error:
+                self.app.root.after(0, apply, None, error)
+            else:
+                self.app.root.after(0, apply, buckets, None)
+
         threading.Thread(target=work, daemon=True).start()
+
+    def _on_server_changed(self, *_):
+        self.bucket_combo["values"] = ()
+        self.bucket_info.config(text="")
+        self._reset_navigation()
+
+    def _reset_navigation(self, *_):
+        self._page_request = None
+        self.prefix = ""
+        self._clear_listing()
+        self._update_actions()
+
+    def _clear_listing(self):
+        self.items.clear()
+        self.total = 0
+        self.truncated = False
+        self.tree.delete(*self.tree.get_children())
+        self.page_info.config(text="")
+        self._update_path()
+
+    def _update_path(self):
+        bucket = self.bucket_var.get().strip()
+        location = f"{bucket} /" if bucket else "（未选择存储桶）"
+        self.path_var.set(f"{location} {self.prefix}/" if self.prefix else location)
 
     def open_bucket(self):
         bucket = self.bucket_var.get().strip()
@@ -758,36 +792,46 @@ class BrowseTab(ttk.Frame):
         self.refresh()
 
     def refresh(self):
-        bucket = self.bucket_var.get().strip()
-        if not bucket:
+        if not self.bucket_var.get().strip():
             self.app.set_status("请先选择 bucket")
             return
-        self.offset = 0
-        self.items = []
         self.load_page(reset=True)
 
     def load_page(self, reset=False):
         bucket = self.bucket_var.get().strip()
-        if not bucket:
+        if not bucket or (not reset and self._page_request is not None):
             return
-        limit = 200
-        offset = 0 if reset else len(self.items)
+        if reset:
+            self._clear_listing()
+        request = self._page_request = object()
+        offset = len(self.items)
         client = self.client()
         prefix = self.prefix
+        self.page_info.config(text="正在加载…")
+        self._update_actions()
+
+        def finish(data, error):
+            if self._page_request is not request:
+                return
+            self._page_request = None
+            if error is None:
+                self._apply_page(data)
+            else:
+                self.page_info.config(text="加载失败，可重试")
+                self._update_actions()
+                self.app.show_error(error)
 
         def work():
             try:
-                data = client.list_objects(bucket, prefix, limit=limit, offset=offset)
-            except Exception as e:
-                self.app.root.after(0, self.app.show_error, e)
-                return
-            self.app.root.after(0, self._apply_page, data, reset)
+                data = client.list_objects(bucket, prefix, limit=200, offset=offset)
+            except Exception as error:
+                self.app.root.after(0, finish, None, error)
+            else:
+                self.app.root.after(0, finish, data, None)
+
         threading.Thread(target=work, daemon=True).start()
 
-    def _apply_page(self, data: dict, reset: bool):
-        if reset:
-            self.items = []
-            self.tree.delete(*self.tree.get_children())
+    def _apply_page(self, data: dict):
         for item in (data.get("items") or []):
             self.items.append(item)
             key = str(item.get("key") or "")
@@ -802,8 +846,7 @@ class BrowseTab(ttk.Frame):
         self.total = int(data.get("total") or len(self.items))
         self.truncated = bool(data.get("truncated"))
         self.prefix = str(data.get("prefix") if data.get("prefix") is not None else self.prefix)
-        location = f"{self.bucket_var.get().strip()} /"
-        self.path_var.set(f"{location} {self.prefix}/" if self.prefix else location)
+        self._update_path()
         shown = len(self.items)
         self.page_info.config(text=f"已显示 {shown} / {self.total}" + ("（可加载更多）" if self.truncated else ""))
         self._update_actions()
@@ -835,7 +878,8 @@ class BrowseTab(ttk.Frame):
         self.download_dir_btn.config(state="disabled" if self.downloading else "normal")
         self.presign_btn.config(state="normal" if is_file else "disabled")
         self.delete_btn.config(state="normal" if item else "disabled")
-        self.load_more_btn.config(state="normal" if self.truncated else "disabled")
+        can_load_more = self.truncated and self._page_request is None
+        self.load_more_btn.config(state="normal" if can_load_more else "disabled")
 
     def _on_double(self):
         item = self.selected()
@@ -1219,6 +1263,7 @@ class BrowseTab(ttk.Frame):
         self.app.set_status(f"开始上传 {len(pending)} 个文件，目标 {bucket} / {self.prefix or '/'}")
 
         client = self.client()
+        prefix = self.prefix
         source_url = self.source_var.get().strip()
         overwrite = self.overwrite_var.get()
         resume = self.resume_var.get()
@@ -1229,7 +1274,7 @@ class BrowseTab(ttk.Frame):
                 for q in pending:
                     q["status"] = "等待中"
                     q["pct"] = 0
-                    key = core.make_key(self.prefix, q["name"])
+                    key = core.make_key(prefix, q["name"])
                     futures.append(pool.submit(self._upload_one, client, q, bucket, key,
                                                source_url, overwrite, resume))
                 for future in futures:
@@ -1682,7 +1727,7 @@ class TokensTab(ttk.Frame):
             try:
                 data = client.permissions()
             except Exception as e:
-                self.app.root.after(0, lambda: self.info_var.set(f"权限目录加载失败：{e}"))
+                self.app.root.after(0, self.info_var.set, f"权限目录加载失败：{e}")
                 return
             self.app.root.after(0, self._apply_catalog, data)
         threading.Thread(target=work, daemon=True).start()
@@ -1989,9 +2034,12 @@ class App:
             os.environ.get("ARTIFACTDEPOT_SERVER") or saved.get("server") or core.DEFAULT_SERVER))
         self.token_var = tk.StringVar()
         self.status_var = tk.StringVar(value="就绪")
+        self._connection_request = None
 
         self._build_header()
         self._build_conn()
+        self.server_var.trace_add("write", self._reset_connection)
+        self.token_var.trace_add("write", self._reset_connection)
         ttk.Label(self.root, textvariable=self.status_var, style="Status.TLabel",
                   anchor="w", padding=(16, 6)).pack(side="bottom", fill="x")
         self.notebook = ttk.Notebook(self.root)
@@ -2052,25 +2100,34 @@ class App:
         tok = self.token_var.get().strip() if token is None else (token or "").strip()
         return core.ArtifactDepotClient(server, tok)
 
+    def _reset_connection(self, *_):
+        self._connection_request = None
+        self.conn_info.config(text="")
+
     def verify(self):
         client = self.client()
+        request = self._connection_request = object()
         self.conn_info.config(text="校验中…", foreground=MUTED)
+
+        def finish(text, color, detail=""):
+            if self._connection_request is not request:
+                return
+            self._connection_request = None
+            self.conn_info.config(text=text, foreground=color)
+            self.set_status(detail or text)
+
         def work():
             try:
                 data = client.check()
-            except Exception as e:
-                self.root.after(0, lambda: self.conn_info.config(
-                    text=f"连接失败：{e}", foreground=DANGER))
+            except Exception as error:
+                self.root.after(0, finish, "连接失败", DANGER, f"校验请求失败：{error}")
                 return
             if data.get("valid"):
                 text = f"已连接：{data.get('actor') or '?'}（{'管理员' if data.get('is_admin') else data.get('role') or '用户'}）"
-                color = SUCCESS
+                self.root.after(0, finish, text, SUCCESS)
             else:
-                text = "令牌无效或已过期"
-                color = DANGER
-            self.root.after(0, lambda: (
-                self.conn_info.config(text=text, foreground=color),
-                self.set_status(text)))
+                self.root.after(0, finish, "令牌无效或已过期", DANGER)
+
         threading.Thread(target=work, daemon=True).start()
 
     def _on_drop(self, event):
