@@ -206,6 +206,12 @@ def validate_key(key: str) -> str:
     segs = k.split("/")
     if any(s in ("", "..", ".") for s in segs):
         raise HTTPException(400, detail=f"非法 key：{key!r}")
+    try:
+        too_long = any(len(os.fsencode(segment)) > 255 for segment in segs)
+    except UnicodeError as exc:
+        raise HTTPException(400, detail="key 含文件系统无法编码的字符") from exc
+    if too_long:
+        raise HTTPException(400, detail="key 的单个路径段不能超过 255 字节")
     # 隐藏点文件/目录不允许作为对象 key：避免与 .warehouse.json、.keep 等隐藏约定混淆
     if any(s.startswith(".") for s in segs):
         raise HTTPException(400, detail=f"非法 key（路径段不允许以 . 开头）：{key!r}")

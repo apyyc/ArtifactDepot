@@ -865,6 +865,22 @@ def test_mkdir_validation_and_auth(ctx):
     assert c.post("/api/objects/mkdir", params={"token": nobody},
                   json={"bucket": "demo", "key": "x"}).status_code == 403
 
+
+def test_mkdir_rejects_oversized_path_segments_without_writes(ctx):
+    c, _, depot, _ = ctx
+    before = _state(depot)
+    for segment in ("x" * 256, "目录" * 43):
+        response = c.post("/api/objects/mkdir", params={"token": ADMIN},
+                          json={"bucket": "demo", "key": f"parent/{segment}"})
+        assert response.status_code == 400
+        assert "255 字节" in _detail(response)
+    assert _state(depot) == before
+    allowed = "x" * 255
+    response = c.post("/api/objects/mkdir", params={"token": ADMIN},
+                      json={"bucket": "demo", "key": f"parent/{allowed}"})
+    assert response.status_code == 200
+    assert (depot / "demo" / "parent" / allowed / ".keep").is_file()
+
     actor = _token(c, "actor", buckets=["demo"], prefixes={"demo": ["a/"]})
     snap = _state(depot)
     r = c.post("/api/objects/mkdir", params={"token": actor},
