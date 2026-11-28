@@ -586,6 +586,10 @@ async def presign(body: PresignRequest,
         dir_key = storage.validate_key(body.key)
         if not dir_key or not storage.object_path(body.bucket, dir_key).is_dir():
             raise HTTPException(404, detail=f"目录不存在：{body.bucket}/{body.key}")
+    else:
+        file_key = storage.validate_key(body.key)
+        if not file_key or not storage.object_path(body.bucket, file_key).is_file():
+            raise HTTPException(404, detail=f"对象不存在：{body.bucket}/{body.key}")
     entry = storage.create_signed_link(body.bucket, body.key, body.mode,
                                        count=body.count, expires=body.expires,
                                        created_by=actor.actor, kind=kind)
