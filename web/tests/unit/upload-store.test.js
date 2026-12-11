@@ -4,6 +4,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { resolveConfirm } from '../../src/composables/useConfirm'
+import { browseState } from '../../src/stores/browse'
 import {
   cancelPendingUpload,
   enqueueFiles,
@@ -42,7 +43,8 @@ class FakeXHR {
 
   setRequestHeader() {}
 
-  send() {
+  send(body) {
+    this.body = body
     setTimeout(() => {
       this.status = 200
       this.responseText = JSON.stringify({ code: 0 })
@@ -63,6 +65,8 @@ beforeEach(() => {
   upInFlight.value = 0
   FakeXHR.instances = []
   setToken('admin')
+  browseState.bucket = 'demo'
+  browseState.prefix = ''
   fileConcurrency.value = 1
   settings.upload.chunk_size = 8 * 1024 * 1024
   settings.upload.file_concurrency = 1
@@ -116,6 +120,23 @@ describe('upload store', () => {
     setToken('')
     expect(enqueueFiles([new File(['x'], 'a.txt')])).toBe(0)
     expect(upItems).toHaveLength(0)
+  })
+
+  it('requires a bucket and keeps the original location while a file waits', async () => {
+    const file = new File(['hello'], 'small.txt')
+    browseState.bucket = ''
+    expect(enqueueFiles([file])).toBe(0)
+
+    browseState.bucket = 'demo'
+    browseState.prefix = 'original'
+    enqueueFiles([file])
+    browseState.bucket = 'other'
+    browseState.prefix = 'changed'
+
+    await vi.waitFor(() => expect(upItems[0].phase).toBe('done'))
+    const { body } = FakeXHR.instances[0]
+    expect(body.get('bucket')).toBe('demo')
+    expect(body.get('key')).toBe('original/small.txt')
   })
 
   it('uploads a small file directly through XHR', async () => {

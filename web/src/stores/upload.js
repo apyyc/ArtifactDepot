@@ -115,11 +115,6 @@ function makeUploadItem(file) {
   }
 }
 
-function uploadTargetKey(file) {
-  if (!browseState.bucket) return ''
-  return browseState.prefix ? browseState.prefix + '/' + file.name : file.name
-}
-
 function upChunkBytes(item, index) {
   const start = index * item.chunk_size
   const end = Math.min(item.file.size, start + item.chunk_size)
@@ -166,13 +161,25 @@ export function upItemLabel(item) {
 }
 
 export function enqueueFiles(fileList) {
-  if (!currentToken()) {
+  const token = currentToken()
+  if (!token) {
     toast('请先填写令牌，再选择文件', false)
     return 0
   }
   const files = Array.from(fileList || [])
   if (!files.length) return 0
-  files.forEach((file) => upItems.push(makeUploadItem(file)))
+  const { bucket, prefix } = browseState
+  if (!bucket) {
+    toast('请先选择 Bucket，再上传文件', false)
+    return 0
+  }
+  for (const file of files) {
+    const item = makeUploadItem(file)
+    item.bucket = bucket
+    item.key = prefix ? prefix + '/' + file.name : file.name
+    item.tokenSig = token
+    upItems.push(item)
+  }
   processQueue()
   return files.length
 }
@@ -182,12 +189,14 @@ export async function processQueue() {
   while (upInFlight.value < max) {
     const token = currentToken()
     if (!token) break
-    const item = upItems.find((entry) => entry.phase === 'queued' && !entry.paused && !entry.starting)
+    const item = upItems.find((entry) => entry.tokenSig === token &&
+      entry.phase === 'queued' && !entry.paused && !entry.starting)
     if (!item) break
 
     item.starting = true
     const actor = await checkToken(token)
     item.starting = false
+    if (token !== currentToken()) continue
     if (!actor) {
       item.phase = 'failed'
       item.retryable = true
@@ -202,10 +211,6 @@ export async function processQueue() {
     item.phase = 'running'
     item.reason = ''
     item.chunked = item.forcedChunked || item.file.size > settings.upload.chunk_size
-    if (!item.pinned) {
-      item.bucket = browseState.bucket || ''
-      item.key = uploadTargetKey(item.file)
-    }
     const runner = item.chunked ? uploadOneChunked(item, token) : uploadOne(item, token)
     runner.then((result) => {
       upInFlight.value -= 1
@@ -241,8 +246,7 @@ export async function processQueue() {
 function uploadOne(item, token) {
   return new Promise((resolve) => {
     const file = item.file
-    const bucket = item.pinned ? item.bucket : browseState.bucket
-    const key = item.pinned ? item.key : (browseState.prefix ? browseState.prefix + '/' + file.name : file.name)
+    const { bucket, key } = item
     const form = new FormData()
     form.append('file', file)
     form.append('bucket', bucket)
@@ -297,8 +301,7 @@ async function abortUpload(uploadId, token) {
 
 async function initiateUpload(item, token) {
   const file = item.file
-  const bucket = item.pinned ? item.bucket : (browseState.bucket || '')
-  const key = item.pinned ? item.key : (bucket ? uploadTargetKey(file) : '')
+  const { bucket, key } = item
   const form = new FormData()
   if (bucket) {
     form.append('bucket', bucket)
@@ -320,7 +323,6 @@ async function initiateUpload(item, token) {
       }
     }
   }
-  if (uploadId && item.tokenSig && item.tokenSig !== token) uploadId = ''
   if (resume) form.append('resume', 'true')
   if (uploadId) form.append('upload_id', uploadId)
 
@@ -335,7 +337,6 @@ async function initiateUpload(item, token) {
       }
       upResumeDel(bucket, key)
       item.upload_id = ''
-      item.tokenSig = ''
       return initiateUpload(item, token)
     }
     throw error
@@ -354,7 +355,6 @@ async function initiateUpload(item, token) {
   item.upload_id = sessionId
   item.chunk_size = chunkSize
   item.uploaded = uploaded
-  item.tokenSig = token
   if (bucket) {
     upResumePut(bucket, key, {
       size: Number(file.size) || 0,
@@ -424,10 +424,7 @@ function recalcChunked(item) {
 
 async function uploadOneChunked(item, token) {
   const file = item.file
-  const bucket = item.pinned ? item.bucket : (browseState.bucket || '')
-  const key = item.pinned ? item.key : uploadTargetKey(file)
-  item.bucket = bucket
-  item.key = key
+  const { bucket, key } = item
   const sourceUrl = uploadSource.value.trim()
   const note = uploadNote.value.trim()
 
@@ -541,6 +538,10 @@ export function resumeUpload(uid) {
 export function retryUpload(uid) {
   const item = findUpItem(uid)
   if (!item || item.phase !== 'failed') return
+  if (item.tokenSig !== currentToken()) {
+    toast('请使用该任务的原令牌继续上传', false)
+    return
+  }
   item.phase = 'queued'
   item.reason = ''
   item.resumable = false
@@ -554,6 +555,11 @@ export async function cancelUpload(uid) {
   const index = upItems.findIndex((item) => String(item.uid) === String(uid))
   if (index < 0) return
   const item = upItems[index]
+  const token = currentToken()
+  if (item.upload_id && item.tokenSig !== token) {
+    toast('请使用该任务的原令牌放弃上传', false)
+    return
+  }
   if (item.phase === 'running' && !item.paused) {
     if (upIsChunked(item)) {
       toast('正在上传，请先点该行「暂停上传」再放弃', false)
@@ -565,13 +571,13 @@ export async function cancelUpload(uid) {
   item.canceled = true
   item.paused = false
   upWakePauseWaiters(item)
-  const token = currentToken()
   if (item.upload_id && token) await abortUpload(item.upload_id, token)
   if (item.upload_id) {
     if (item.bucket && item.key) upResumeDel(item.bucket, item.key)
     upResumeDropByUploadId(item.upload_id)
   }
-  upItems.splice(index, 1)
+  const currentIndex = upItems.indexOf(item)
+  if (currentIndex >= 0) upItems.splice(currentIndex, 1)
   refreshPendingUploads()
   toast('已放弃 ' + item.file.name + '，断点记录已清理')
 }
@@ -596,6 +602,8 @@ watch(currentToken, () => {
   pendingUploads.splice(0, pendingUploads.length)
   pendingStatus.value = 'idle'
 }, { flush: 'sync' })
+
+watch(currentToken, processQueue)
 
 export async function refreshPendingUploads() {
   const token = currentToken()
@@ -654,6 +662,7 @@ export async function resumePendingWithFile(uploadId, file, tokenAtPick) {
     const ok = await confirmDialog('本浏览器没有该文件的断点指纹（可能清理过缓存），只能校验文件名与大小。若文件已被修改，续传结果可能不一致。确定继续？')
     if (!ok) return false
   }
+  if (token !== currentToken()) return false
 
   const uploadItem = makeUploadItem(file)
   uploadItem.pinned = true
@@ -661,6 +670,7 @@ export async function resumePendingWithFile(uploadId, file, tokenAtPick) {
   uploadItem.bucket = item.bucket
   uploadItem.key = item.key
   uploadItem.upload_id = item.upload_id
+  uploadItem.tokenSig = token
   uploadItem.chunk_size = Number(item.chunk_size) || 0
   removePending(uploadId)
   upItems.push(uploadItem)

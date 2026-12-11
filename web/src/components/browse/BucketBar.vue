@@ -2,87 +2,153 @@
      SPDX-License-Identifier: Apache-2.0 -->
 
 <template>
-  <div class="card">
-    <div class="row">
-      <label for="bucketInput">Bucket（项目）:</label>
-      <input id="bucketInput" v-model="bucketInput" placeholder="如 project_1" @keydown.enter.prevent="submit" />
-      <button type="button" @click="submit">进入</button>
-      <button class="ghost" type="button" @click="listBuckets">列出 bucket</button>
+  <div class="card browse-access">
+    <form class="access-field" @submit.prevent="listBuckets">
+      <label for="upToken">访问令牌</label>
+      <div class="access-input">
+        <TokenField id="upToken" type="password" placeholder="输入用户或管理员令牌" />
+        <button type="submit" :disabled="!hasToken || browseState.bucketStatus === 'loading'">
+          {{ browseState.bucketStatus === 'loading' ? '正在查询…' : '列出 Bucket' }}
+        </button>
+      </div>
+    </form>
+
+    <div class="access-field">
+      <label for="bucketList">Bucket（项目）</label>
+      <select
+        id="bucketList"
+        :value="browseState.bucket"
+        :disabled="!browseState.buckets.length"
+        @change="openBucket($event.target.value)"
+      >
+        <option value="" disabled>{{ bucketPrompt }}</option>
+        <option v-for="name in browseState.buckets" :key="name" :value="name">{{ name }}</option>
+      </select>
     </div>
-    <div id="bucketList">
-      <template v-if="browseState.buckets.length">
-        <a
-          v-for="name in browseState.buckets"
-          :key="name"
-          href="#"
-          class="bucket-chip"
-          :class="{ selected: name === browseState.bucket }"
-          @click.prevent="selectBucket(name)"
-        >{{ name }}</a>
-      </template>
-      <span v-else class="muted">（暂无 bucket，可直接在输入框输入新名字进入）</span>
-    </div>
-    <div class="row" style="margin-top:8px;">
-      <label for="upToken">令牌:</label>
-      <TokenField
-        id="upToken"
-        placeholder="你的 api_token 或管理员令牌（上传/下载/签名/删除通用）"
-        class="browse-token"
-      />
-      <span class="muted">普通用户令牌由管理员发放；管理员令牌为 config.json 中的共享令牌（可做全部操作）</span>
+
+    <p v-if="browseState.bucketError || linkError" class="access-error" role="alert">
+      {{ browseState.bucketError || linkError }}
+    </p>
+
+    <div v-if="allowedPrefixes.length > 1" class="access-field">
+      <label for="allowedPrefix">授权目录</label>
+      <select id="allowedPrefix" :value="selectedPrefix" @change="enterDir($event.target.value)">
+        <option v-for="prefix in allowedPrefixes" :key="prefix" :value="prefix">{{ prefix }}/</option>
+      </select>
     </div>
   </div>
 </template>
 
 <script setup>
-import { onMounted, ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 
 import TokenField from '../TokenField.vue'
-import { browseState, loadBuckets, openBucket } from '../../stores/browse'
+import { allowedPrefixes, browseState, enterDir, loadBuckets, openBucket } from '../../stores/browse'
+import { currentToken } from '../../stores/session'
 import { initialBucket } from '../../stores/ui'
 
 defineOptions({ name: 'BucketBar' })
 
-const bucketInput = ref(browseState.bucket)
+const hasToken = computed(() => !!currentToken())
+const linkError = ref('')
 
-watch(() => browseState.bucket, (value) => {
-  bucketInput.value = value
+const bucketPrompt = computed(() => {
+  if (!hasToken.value) return '请先填写令牌'
+  if (browseState.bucketStatus === 'loading') return '正在查询可访问的 Bucket…'
+  if (browseState.bucketStatus === 'ready') {
+    return browseState.buckets.length ? '选择 Bucket' : '没有已授权的 Bucket'
+  }
+  return '请先列出 Bucket'
 })
 
-function submit() {
-  openBucket(bucketInput.value)
-}
+const selectedPrefix = computed(() => {
+  const path = browseState.prefix
+  return allowedPrefixes.value
+    .filter((prefix) => path === prefix || path.startsWith(prefix + '/'))
+    .reduce((longest, prefix) => prefix.length > longest.length ? prefix : longest, '')
+})
 
 async function listBuckets() {
-  await loadBuckets()
-}
+  linkError.value = ''
+  if (!await loadBuckets() || !initialBucket.value) return
 
-function selectBucket(name) {
-  bucketInput.value = name
-  openBucket(name)
-}
-
-async function consumeInitialBucket() {
   const bucket = initialBucket.value
-  if (!bucket) return
   initialBucket.value = ''
-  bucketInput.value = bucket
-  await openBucket(bucket)
+  if (browseState.buckets.includes(bucket)) {
+    await openBucket(bucket)
+  } else {
+    linkError.value = '链接指定的 Bucket 不在当前令牌的可用列表中。'
+  }
 }
 
-onMounted(async () => {
-  await loadBuckets()
-  await consumeInitialBucket()
-})
-
-watch(initialBucket, (value) => {
-  if (value) consumeInitialBucket()
-})
+watch(currentToken, () => { linkError.value = '' })
+watch(initialBucket, (bucket) => {
+  if (bucket && hasToken.value) listBuckets()
+}, { immediate: true })
 </script>
 
 <style scoped>
-.browse-token {
+.browse-access {
+  display: grid;
+  grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
+  gap: 12px 18px;
+}
+
+.access-field {
+  display: grid;
+  align-content: start;
+  gap: 6px;
+  min-width: 0;
+}
+
+.access-field label {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.access-input {
+  display: flex;
+  gap: 8px;
+}
+
+.access-input input {
+  flex: 1;
+  min-width: 0;
+}
+
+.access-input button {
+  border-color: #1764b0;
+  background: #1764b0;
+  white-space: nowrap;
+}
+
+.access-field input,
+.access-field button,
+.access-field select {
   box-sizing: border-box;
-  width: min(380px, 100%);
+  height: 38px;
+}
+
+.access-field select {
+  background: #fff;
+  color: #303133;
+}
+
+.access-field :disabled {
+  cursor: not-allowed;
+  opacity: .65;
+}
+
+.access-error {
+  grid-column: 1 / -1;
+  margin: 0;
+  color: #b4332e;
+  font-size: 13px;
+}
+
+@media (max-width: 600px) {
+  .browse-access {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 </style>

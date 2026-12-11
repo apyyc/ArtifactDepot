@@ -43,8 +43,8 @@ function rangeFetch() {
 }
 
 beforeEach(() => {
-  browseState.bucket = 'demo'
   setToken('admin')
+  browseState.bucket = 'demo'
   settings.download.chunk_size = 4
   settings.download.chunk_concurrency = 2
   settings.download.request_timeout_seconds = 60

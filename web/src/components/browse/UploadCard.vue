@@ -10,8 +10,7 @@
         ref="fileInput"
         type="file"
         multiple
-        :disabled="!hasToken"
-        :title="hasToken ? '' : '请先填写令牌'"
+        :disabled="!canUpload"
         @change="onFilesPicked"
       />
       <label>来源: <input v-model="source" placeholder="可选，来源链接或说明" style="width:200px;" /></label>
@@ -25,20 +24,21 @@
         <button
           id="upBtn"
           type="button"
-          :disabled="!hasToken"
-          :title="hasToken ? '' : '请先填写令牌'"
+          :disabled="!canUpload"
           @click="doUpload"
         >上传</button>
       </div>
     </div>
-    <div v-if="!hasToken" class="muted" id="upTokenHint">请先填写上方「令牌」，再选择文件或拖拽上传。</div>
+    <div v-if="!canUpload" class="muted" id="upTokenHint">
+      {{ hasToken ? '选择 Bucket 后即可上传。' : '请先填写访问令牌，再选择 Bucket。' }}
+    </div>
 
     <input id="upResumeFile" ref="resumeInput" type="file" style="display:none;" @change="onResumePicked" />
 
-    <div class="upload-target muted">
+    <div v-if="canUpload" class="upload-target muted">
       上传到：<span id="upTarget">{{ targetText }}</span>
     </div>
-    <div v-if="hasToken" class="muted">可多选文件，也可以拖到页面任意位置开始上传。</div>
+    <div v-if="canUpload" class="muted">可多选文件，也可以拖到页面任意位置开始上传。</div>
     <details class="upload-help muted">
       <summary>上传、续传与下载说明</summary>
       <p>大文件自动分片。暂停在当前分片完成后生效，继续上传时只补缺失的分片。</p>
@@ -84,6 +84,7 @@ const resumePendingId = ref('')
 const resumePendingToken = ref('')
 
 const hasToken = computed(() => !!currentToken())
+const canUpload = computed(() => hasToken.value && !!browseState.bucket)
 
 const source = computed({
   get: () => uploadSource.value,
@@ -117,7 +118,6 @@ const visiblePending = computed(() => pendingUploads.filter((item) => {
 }))
 
 const targetText = computed(() => {
-  if (!browseState.bucket) return '（先选择 bucket）'
   return browseState.bucket + ' /' + (browseState.prefix ? ' ' + browseState.prefix + '/' : '')
 })
 

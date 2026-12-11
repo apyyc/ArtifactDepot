@@ -14,7 +14,7 @@
       </tr>
     </thead>
     <tbody>
-      <tr v-if="prefix">
+      <tr v-if="prefix && canGoUp">
         <td colspan="6">
           <a class="dir" href="#" @click.prevent="$emit('up')">.. 上一级</a>
         </td>
@@ -62,6 +62,7 @@ defineOptions({ name: 'FileTable' })
 defineProps({
   items: { type: Array, default: () => [] },
   prefix: { type: String, default: '' },
+  canGoUp: { type: Boolean, default: true },
   truncated: { type: Boolean, default: false },
   total: { type: Number, default: 0 },
 })

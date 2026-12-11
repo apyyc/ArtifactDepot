@@ -7,13 +7,12 @@
 
     <UploadCard />
 
-    <div class="card">
+    <div v-if="browseState.bucket" class="card">
       <div class="browse-toolbar">
         <span class="browse-path">位置：{{ crumb }}</span>
         <div class="browse-actions">
           <button class="ghost" type="button" @click="mkdirVisible = true">新建目录</button>
           <button
-            v-if="browseState.bucket"
             id="downloadDirBtn"
             class="ghost"
             type="button"
@@ -21,7 +20,7 @@
             @click="downloadDir()"
           >下载本目录</button>
         </div>
-        <div v-if="browseState.bucket" id="bulkOps" class="browse-actions">
+        <div id="bulkOps" class="browse-actions">
           <button
             class="danger"
             type="button"
@@ -41,6 +40,7 @@
         <FileTable
           :items="browseState.items"
           :prefix="browseState.prefix"
+          :can-go-up="canGoUp"
           :truncated="browseState.truncated"
           :total="browseState.total"
           @up="goUp"
@@ -63,7 +63,7 @@ import { computed, ref, watch } from 'vue'
 
 import { confirmDialog } from '../composables/useConfirm'
 import { toast } from '../composables/useToast'
-import { browseState, deleteObject, enterDir, goUp, loadMore, refresh } from '../stores/browse'
+import { browseState, canGoUp, deleteObject, enterDir, goUp, loadMore, refresh } from '../stores/browse'
 import { downloadDir, downloadFile } from '../stores/download'
 import { openPresign } from '../stores/presign'
 import { currentToken, settings } from '../stores/session'
@@ -79,8 +79,12 @@ const mkdirVisible = ref(false)
 const bulkVisible = ref(false)
 const bulkMode = ref('files')
 
+watch(() => browseState.bucket, () => {
+  mkdirVisible.value = false
+  bulkVisible.value = false
+})
+
 const crumb = computed(() => {
-  if (!browseState.bucket) return '（先选择 bucket）'
   const prefix = browseState.prefix
   return browseState.bucket + ' /' + (prefix ? ' ' + prefix + '/' : '')
 })

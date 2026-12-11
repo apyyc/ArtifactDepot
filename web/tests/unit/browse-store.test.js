@@ -6,6 +6,7 @@ import { flushPromises } from '@vue/test-utils'
 
 import {
   browseState,
+  canGoUp,
   enterDir,
   goUp,
   loadBuckets,
@@ -41,44 +42,64 @@ afterEach(() => {
 
 describe('browse store', () => {
   it('loads buckets', async () => {
-    const fetchMock = vi.fn(async () => jsonResponse(['alpha', 'beta']))
+    const fetchMock = vi.fn(async (url) => url === '/api/buckets'
+      ? jsonResponse(['alpha', 'beta'])
+      : jsonResponse({ valid: true }))
     vi.stubGlobal('fetch', fetchMock)
 
     await loadBuckets()
+    await openBucket('alpha')
+    expect(fetchMock).not.toHaveBeenCalled()
+
+    setToken('alpha-token')
+    await loadBuckets()
 
     expect(browseState.buckets).toEqual(['alpha', 'beta'])
-    expect(fetchMock.mock.calls[0][1].headers).not.toHaveProperty('Authorization')
+    expect(fetchMock.mock.calls[0][1].headers.Authorization).toBe('Bearer alpha-token')
   })
 
   it('uses the current bearer token for buckets and object pages', async () => {
     setToken(' scoped-token ')
     const fetchMock = vi.fn(async (url, options) => {
       expect(options.headers.Authorization).toBe('Bearer scoped-token')
+      if (url === '/api/auth/check') return jsonResponse({ valid: true })
       return url === '/api/buckets' ? jsonResponse(['demo']) : jsonResponse({ items: [] })
     })
     vi.stubGlobal('fetch', fetchMock)
 
+    await loadBuckets()
+    await openBucket('outside')
+    expect(fetchMock).toHaveBeenCalledTimes(2)
     await openBucket('demo')
 
-    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(fetchMock).toHaveBeenCalledTimes(3)
     expect(browseState.buckets).toEqual(['demo'])
   })
 
   it('discards list responses from the previous token', async () => {
     setToken('old-token')
-    const responses = []
-    const fetchMock = vi.fn(async () => new Promise(resolve => responses.push(resolve)))
+    const fetchMock = vi.fn(async (url) => url === '/api/buckets'
+      ? jsonResponse(['demo'])
+      : jsonResponse({ valid: true }))
     vi.stubGlobal('fetch', fetchMock)
+    await loadBuckets()
+
+    const responses = []
+    fetchMock.mockImplementation(async () => new Promise(resolve => responses.push(resolve)))
     const oldPage = openBucket('demo')
     const oldBuckets = loadBuckets()
     setToken('new-token')
+    expect(browseState.bucket).toBe('')
     expect(browseState.items).toEqual([])
     expect(browseState.buckets).toEqual([])
 
-    fetchMock.mockImplementation(async () => jsonResponse(['new-bucket']))
+    fetchMock.mockImplementation(async (url) => url === '/api/buckets'
+      ? jsonResponse(['new-bucket'])
+      : jsonResponse({ valid: true }))
     await loadBuckets()
     responses[0](jsonResponse({ items: [{ key: 'old-file' }] }))
     responses[1](jsonResponse(['old-bucket']))
+    responses[2](jsonResponse({ valid: true }))
     await Promise.all([oldPage, oldBuckets])
 
     expect(browseState.items).toEqual([])
@@ -87,9 +108,11 @@ describe('browse store', () => {
   })
 
   it('opens a bucket and paginates object lists', async () => {
+    setToken('valid-token')
     const fetchMock = vi.fn(async (url) => {
       const parsed = new URL(url, 'http://localhost')
       if (parsed.pathname === '/api/buckets') return jsonResponse(['demo'])
+      if (parsed.pathname === '/api/auth/check') return jsonResponse({ valid: true })
       const offset = Number(parsed.searchParams.get('offset'))
       if (offset === 0) {
         return jsonResponse({
@@ -109,6 +132,7 @@ describe('browse store', () => {
     })
     vi.stubGlobal('fetch', fetchMock)
 
+    await loadBuckets()
     await openBucket('demo')
     expect(browseState.bucket).toBe('demo')
     expect(browseState.items.map((item) => item.key)).toEqual(['dir/', 'a.txt'])
@@ -123,6 +147,7 @@ describe('browse store', () => {
   })
 
   it('enters and leaves directories', async () => {
+    setToken('valid-token')
     browseState.bucket = 'demo'
     const fetchMock = vi.fn(async (url) => {
       const parsed = new URL(url, 'http://localhost')
@@ -142,5 +167,32 @@ describe('browse store', () => {
     goUp()
     await flushPromises()
     expect(browseState.prefix).toBe('task_1')
+  })
+
+  it('starts in an authorized prefix and prevents navigation above it', async () => {
+    setToken('scoped-token')
+    const fetchMock = vi.fn(async (url) => {
+      if (url === '/api/buckets') return jsonResponse(['demo'])
+      if (url === '/api/auth/check') {
+        return jsonResponse({ valid: true, allow_prefixes: { demo: ['team/a', 'team/b'] } })
+      }
+      return jsonResponse({ items: [] })
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    await loadBuckets()
+    await openBucket('demo')
+    expect(browseState.prefix).toBe('team/a')
+    expect(canGoUp.value).toBe(false)
+    expect(fetchMock.mock.lastCall[0]).toContain('prefix=team%2Fa')
+
+    goUp()
+    enterDir('team/ab')
+    expect(fetchMock).toHaveBeenCalledTimes(3)
+    await enterDir('team/a/sub')
+    expect(canGoUp.value).toBe(true)
+    await goUp()
+    expect(browseState.prefix).toBe('team/a')
+    await enterDir('team/b')
+    expect(browseState.prefix).toBe('team/b')
   })
 })

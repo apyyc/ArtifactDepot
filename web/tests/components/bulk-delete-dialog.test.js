@@ -18,13 +18,13 @@ function jsonResponse(data) {
 let fetchMock
 
 beforeEach(() => {
+  setToken('admin')
   browseState.bucket = 'demo'
   browseState.prefix = 'dir1/sub'
   browseState.items = []
   browseState.total = 0
   browseState.truncated = false
   browseState.offset = 0
-  setToken('admin')
 
   fetchMock = vi.fn(async (url, options) => {
     const parsed = new URL(url, 'http://localhost')

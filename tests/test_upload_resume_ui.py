@@ -66,8 +66,7 @@ def test_pending_uploads_and_resume(frontend_source):
 
 def test_token_gate_and_styles(frontend_source, frontend_css):
     assert 'id="upTokenHint"' in frontend_source
-    assert ":disabled=\"!hasToken\"" in frontend_source
-    assert "hasToken" in frontend_source
+    assert ":disabled=\"!canUpload\"" in frontend_source
     assert "#upFile:disabled" in frontend_css
     assert ".up-item .st.paused" in frontend_css
     assert ".up-item.pending" in frontend_css

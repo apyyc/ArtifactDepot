@@ -243,8 +243,8 @@ PYTHONPATH=src .venv/bin/python -m uvicorn artifactdepot.main:app --host 0.0.0.0
 
 ### 首次使用
 
-1. 打开 `http://<主机>:8004/`，页面列出 bucket，点击进入。
-2. 在顶部令牌框填入用户 token 或管理员共享 token。令牌只保存在页面内存；也可通过 `/?token=<token>&bucket=<bucket>` 免填进入，进入后地址栏中的 token 会被清除。
+1. 打开 `http://<主机>:8004/`，在顶部填入用户 token 或管理员共享 token，再点「列出 Bucket」。
+2. 从授权列表选择 Bucket。令牌只保存在页面内存。通过 `/?token=<token>&bucket=<bucket>` 打开时，页面会验证权限后尝试进入指定 Bucket，并清除地址栏中的 token。
 3. 上传：选择文件或把文件拖拽到页面任意位置；大文件自动分片，可暂停、继续或在失败后续传。
 4. 管理：新建目录；删除文件或空目录；需要清空目录时使用「清空本目录文件」或「删除本目录全部内容」，先预览再输入目录名确认（bucket 根目录输入 bucket 名）。
 5. 下载：单个文件自动分块并发下载，可取消；「下载本目录」在仅有 1 个可见文件且没有子目录时直接下载，否则打包 ZIP。

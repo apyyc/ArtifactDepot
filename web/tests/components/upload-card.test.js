@@ -78,16 +78,22 @@ describe('UploadCard', () => {
     expect(wrapper.find('#upFile').element.disabled).toBe(true)
     expect(wrapper.find('#upBtn').element.disabled).toBe(true)
     expect(wrapper.find('#upTokenHint').exists()).toBe(true)
-    expect(wrapper.find('#upTarget').text()).toContain('demo / task_1/')
+    expect(wrapper.find('#upTarget').exists()).toBe(false)
     expect(wrapper.get('details').element.open).toBe(false)
 
     setToken('admin')
     await nextTick()
 
     expect(token.value).toBe('admin')
+    expect(wrapper.find('#upFile').element.disabled).toBe(true)
+    browseState.bucket = 'demo'
+    browseState.prefix = 'task_1'
+    await nextTick()
+
     expect(wrapper.find('#upFile').element.disabled).toBe(false)
     expect(wrapper.find('#upBtn').element.disabled).toBe(false)
     expect(wrapper.find('#upTokenHint').exists()).toBe(false)
+    expect(wrapper.find('#upTarget').text()).toContain('demo / task_1/')
     expect(wrapper.get('summary').text()).toBe('上传、续传与下载说明')
   })
 

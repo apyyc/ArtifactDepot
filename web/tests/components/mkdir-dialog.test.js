@@ -18,10 +18,10 @@ function jsonResponse(data) {
 let fetchMock
 
 beforeEach(() => {
+  setToken('admin')
   browseState.bucket = 'demo'
   browseState.prefix = 'dir'
   browseState.items = []
-  setToken('admin')
   fetchMock = vi.fn(async (url) => {
     const parsed = new URL(url, 'http://localhost')
     if (parsed.pathname === '/api/objects/list') {
