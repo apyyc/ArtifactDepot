@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 
 import App from '../../src/App.vue'
-import { activeTab } from '../../src/stores/ui'
+import { activeTab, initialBucket } from '../../src/stores/ui'
 import { setToken } from '../../src/stores/session'
 
 function okResponse(data = {}) {
@@ -17,12 +17,14 @@ function okResponse(data = {}) {
 
 beforeEach(() => {
   activeTab.value = 'browse'
+  initialBucket.value = ''
   setToken('')
   window.history.replaceState({}, '', '/')
   vi.stubGlobal('fetch', vi.fn(async () => okResponse({})))
 })
 
 afterEach(() => {
+  vi.useRealTimers()
   vi.unstubAllGlobals()
 })
 
@@ -55,6 +57,38 @@ describe('App shell', () => {
 
     expect(window.location.search).toBe('?bucket=demo')
     expect(window.location.href).not.toContain('secret')
+    wrapper.unmount()
+  })
+
+  it('reveals the input on demand and loads buckets after typing settles', async () => {
+    vi.useFakeTimers()
+    fetch.mockImplementation(async (url) => {
+      if (url === '/api/buckets') return okResponse(['demo'])
+      if (url === '/api/auth/check') return okResponse({ valid: true })
+      return okResponse({})
+    })
+    const wrapper = mount(App)
+    const input = wrapper.get('#upToken')
+    const toggle = wrapper.get('[aria-controls="upToken"]')
+    expect(input.attributes('type')).toBe('password')
+    await toggle.trigger('click')
+    expect(input.attributes('type')).toBe('text')
+    expect(toggle.text()).toBe('隐藏 Token')
+
+    await input.setValue('first')
+    await vi.advanceTimersByTimeAsync(200)
+    await input.setValue('latest-token')
+    await vi.advanceTimersByTimeAsync(350)
+    await flushPromises()
+
+    const requests = fetch.mock.calls.filter(([url]) => url === '/api/buckets')
+    expect(requests).toHaveLength(1)
+    expect(requests[0][1].headers.Authorization).toBe('Bearer latest-token')
+    expect(wrapper.get('#bucketList').text()).toContain('demo')
+
+    await input.setValue('')
+    expect(input.attributes('type')).toBe('password')
+    expect(wrapper.get('#bucketList').element.disabled).toBe(true)
     wrapper.unmount()
   })
 })

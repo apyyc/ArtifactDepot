@@ -3,15 +3,15 @@
 
 <template>
   <div class="card browse-access">
-    <form class="access-field" @submit.prevent="listBuckets">
+    <div class="access-field">
       <label for="upToken">访问令牌</label>
       <div class="access-input">
-        <TokenField id="upToken" type="password" placeholder="输入用户或管理员令牌" />
-        <button type="submit" :disabled="!hasToken || browseState.bucketStatus === 'loading'">
-          {{ browseState.bucketStatus === 'loading' ? '正在查询…' : '列出 Bucket' }}
+        <TokenField id="upToken" :type="showToken ? 'text' : 'password'" placeholder="输入用户或管理员令牌" />
+        <button class="ghost" type="button" aria-controls="upToken" :aria-pressed="showToken" @click="showToken = !showToken">
+          {{ showToken ? '隐藏 Token' : '显示 Token' }}
         </button>
       </div>
-    </form>
+    </div>
 
     <div class="access-field">
       <label for="bucketList">Bucket（项目）</label>
@@ -19,6 +19,7 @@
         id="bucketList"
         :value="browseState.bucket"
         :disabled="!browseState.buckets.length"
+        :aria-busy="browseState.bucketStatus === 'loading'"
         @change="openBucket($event.target.value)"
       >
         <option value="" disabled>{{ bucketPrompt }}</option>
@@ -45,11 +46,12 @@ import { computed, ref, watch } from 'vue'
 import TokenField from '../TokenField.vue'
 import { allowedPrefixes, browseState, enterDir, loadBuckets, openBucket } from '../../stores/browse'
 import { currentToken } from '../../stores/session'
-import { initialBucket } from '../../stores/ui'
+import { activeTab, initialBucket } from '../../stores/ui'
 
 defineOptions({ name: 'BucketBar' })
 
 const hasToken = computed(() => !!currentToken())
+const showToken = ref(false)
 const linkError = ref('')
 
 const bucketPrompt = computed(() => {
@@ -58,7 +60,8 @@ const bucketPrompt = computed(() => {
   if (browseState.bucketStatus === 'ready') {
     return browseState.buckets.length ? '选择 Bucket' : '没有已授权的 Bucket'
   }
-  return '请先列出 Bucket'
+  if (browseState.bucketStatus === 'error') return '无法加载 Bucket'
+  return '等待自动查询…'
 })
 
 const selectedPrefix = computed(() => {
@@ -81,9 +84,18 @@ async function listBuckets() {
   }
 }
 
-watch(currentToken, () => { linkError.value = '' })
-watch(initialBucket, (bucket) => {
-  if (bucket && hasToken.value) listBuckets()
+watch(currentToken, (token) => {
+  linkError.value = ''
+  if (!token) showToken.value = false
+})
+watch([currentToken, initialBucket, activeTab], ([token, bucket, tab], _, onCleanup) => {
+  if (tab !== 'browse') {
+    showToken.value = false
+    return
+  }
+  if (!token || (!bucket && browseState.bucketStatus === 'ready')) return
+  const timer = setTimeout(listBuckets, 350)
+  onCleanup(() => clearTimeout(timer))
 }, { immediate: true })
 </script>
 
@@ -117,8 +129,6 @@ watch(initialBucket, (bucket) => {
 }
 
 .access-input button {
-  border-color: #1764b0;
-  background: #1764b0;
   white-space: nowrap;
 }
 
