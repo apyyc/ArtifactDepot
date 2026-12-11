@@ -11,7 +11,7 @@
 
 下载算法与组件交互由 web/tests 下的 Vitest 覆盖；这里保留关键契约：
 - 下载配置读取、HEAD 探测、并行分块、FS Access / Blob / 原生回退、重试、取消、SHA-256 校验
-- 进度弹窗（dlModal / dlBarFill / 取消按钮）
+- 站内下载进度（downloadProgress / dlBarFill / 取消按钮）
 - 文件行下载不再把 token 拼进 href
 """
 import re
@@ -70,13 +70,13 @@ def test_cancel_progress_and_integrity(frontend_source):
     assert "hashSkipped" in frontend_source
 
 
-def test_download_modal_and_css(frontend_source, frontend_css):
-    assert 'id="dlModal"' in frontend_source
+def test_download_progress_and_css(frontend_source, frontend_css):
+    assert 'id="downloadProgress"' in frontend_source
     assert 'id="dlBar"' in frontend_source and 'id="dlBarFill"' in frontend_source
     assert 'id="dlStat"' in frontend_source
     assert 'id="dlName"' in frontend_source
     assert 'id="dlCancelBtn"' in frontend_source
-    assert "多线程分块下载" in frontend_source
+    assert 'role="progressbar"' in frontend_source
     assert ".dl-bar" in frontend_css
     assert re.search(r"\.dl-bar\s*>\s*span", frontend_css)
     assert ".dl-stat" in frontend_css

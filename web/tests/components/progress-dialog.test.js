@@ -1,60 +1,68 @@
 // Copyright 2026 apyyc
 // SPDX-License-Identifier: Apache-2.0
 
-import { afterEach, describe, expect, it } from 'vitest'
-import { nextTick } from 'vue'
-import { mount } from '@vue/test-utils'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { flushPromises, mount } from '@vue/test-utils'
 
-import ProgressDialog from '../../src/components/ProgressDialog.vue'
-import { hideProgress, progressState, showProgress } from '../../src/stores/progress'
+import DownloadProgress from '../../src/components/DownloadProgress.vue'
+import PackageProgressDialog from '../../src/components/PackageProgressDialog.vue'
+import { downloadProgress } from '../../src/stores/download'
+import { packageProgress, trackPackage } from '../../src/stores/presign'
+import { setToken } from '../../src/stores/session'
 
 afterEach(() => {
-  hideProgress()
+  downloadProgress.visible = false
+  setToken('')
+  vi.unstubAllGlobals()
 })
 
-describe('ProgressDialog', () => {
-  it('renders progress and cancels the active download', async () => {
-    showProgress({
+describe('DownloadProgress', () => {
+  it('renders progress in the page and provides a cancel action', async () => {
+    Object.assign(downloadProgress, {
+      visible: true,
       name: 'a.bin',
-      percent: 42.5,
+      percent: 50,
       statusText: '已下载 4 B / 8 B · 50.0%',
     })
-    const wrapper = mount(ProgressDialog)
-    await nextTick()
+    const wrapper = mount(DownloadProgress)
 
     expect(wrapper.find('#dlName').text()).toBe('a.bin')
     expect(wrapper.find('#dlStat').text()).toContain('50.0%')
-    expect(wrapper.find('#dlBarFill').attributes('style')).toContain('42.5%')
-
+    expect(wrapper.find('#dlBarFill').attributes('style')).toContain('50%')
+    expect(wrapper.find('.modal-mask').exists()).toBe(false)
+    expect(wrapper.get('[role="progressbar"]').attributes('aria-valuenow')).toBe('50')
     await wrapper.find('#dlCancelBtn').trigger('click')
-    expect(progressState.visible).toBe(false)
+    expect(wrapper.find('#downloadProgress').exists()).toBe(false)
+    wrapper.unmount()
   })
+})
 
-  it('hides package-only actions for downloads', async () => {
-    showProgress({ name: 'a.bin' })
-    const wrapper = mount(ProgressDialog)
-    await nextTick()
+describe('PackageProgressDialog', () => {
+  it('updates, hides and cancels directory packaging independently of download progress', async () => {
+    setToken('admin')
+    Object.assign(downloadProgress, { visible: true, name: 'a.bin', percent: 50 })
+    const fetch = vi.fn(async () => Response.json({ data: { state: 'running', percent: 10 } }))
+    vi.stubGlobal('fetch', fetch)
+    const wrapper = mount(PackageProgressDialog)
 
-    expect(wrapper.find('#pkgCancelBtn').exists()).toBe(false)
-    expect(wrapper.find('#pkgBgBtn').exists()).toBe(false)
-  })
+    trackPackage('first', 'demo / dir/')
+    await flushPromises()
+    expect(wrapper.get('[role="dialog"]').text()).toContain('demo / dir/')
+    expect(wrapper.text()).toContain('10.0%')
+    await wrapper.get('#pkgBgBtn').trigger('click')
+    expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
+    expect(packageProgress.visible).toBe(false)
 
-  it('shows package actions and emits package events', async () => {
-    showProgress({
-      title: '正在打包目录',
-      name: 'demo / dir/',
-      percent: 10,
-      showCancelDownload: false,
-      showPackageActions: true,
-    })
-    const wrapper = mount(ProgressDialog)
-    await nextTick()
-
-    expect(wrapper.find('#dlCancelBtn').exists()).toBe(false)
-    await wrapper.find('#pkgCancelBtn').trigger('click')
-    await wrapper.find('#pkgBgBtn').trigger('click')
-
-    expect(wrapper.emitted('cancel-package')).toHaveLength(1)
-    expect(wrapper.emitted('background-package')).toHaveLength(1)
+    trackPackage('second', 'demo / dir/')
+    await flushPromises()
+    await wrapper.get('#pkgCancelBtn').trigger('click')
+    await flushPromises()
+    expect(fetch).toHaveBeenLastCalledWith(
+      '/api/objects/signed-links/second/package/cancel',
+      expect.objectContaining({ method: 'POST' }),
+    )
+    expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
+    expect(downloadProgress).toMatchObject({ visible: true, name: 'a.bin', percent: 50 })
+    wrapper.unmount()
   })
 })

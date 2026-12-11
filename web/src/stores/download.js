@@ -1,15 +1,11 @@
 // Copyright 2026 apyyc
 // SPDX-License-Identifier: Apache-2.0
 
+import { reactive } from 'vue'
+
 import { toast } from '../composables/useToast'
 import { fmtSize } from '../utils/format'
 import { browseState } from './browse'
-import {
-  DEFAULT_DOWNLOAD_HINT,
-  hideProgress,
-  showProgress,
-  updateProgress,
-} from './progress'
 import { currentToken, settings } from './session'
 
 const DL_BLOB_LIMIT = 1024 * 1024 * 1024
@@ -18,7 +14,14 @@ const DL_MAX_RETRIES = 3
 
 let dlTask = null
 
-export function dlActive() {
+export const downloadProgress = reactive({
+  visible: false,
+  name: '',
+  percent: 0,
+  statusText: '',
+})
+
+function dlActive() {
   return !!(dlTask && !dlTask.done)
 }
 
@@ -45,19 +48,16 @@ function downloadTimeoutMs() {
 }
 
 function dlShow(name) {
-  showProgress({
-    title: '正在下载',
-    name: name || '',
+  Object.assign(downloadProgress, {
+    visible: true,
+    name,
     percent: 0,
     statusText: '准备中…',
-    hint: DEFAULT_DOWNLOAD_HINT,
-    showCancelDownload: true,
-    showPackageActions: false,
   })
 }
 
 function dlHide() {
-  hideProgress()
+  downloadProgress.visible = false
 }
 
 function dlUpdate(task) {
@@ -76,7 +76,7 @@ function dlUpdate(task) {
   ]
   if (task.speed > 0) parts.push(fmtSize(task.speed) + '/s')
   if (task.retries) parts.push('重试 ' + task.retries + ' 次')
-  updateProgress({ percent, statusText: parts.join(' · ') })
+  Object.assign(downloadProgress, { percent, statusText: parts.join(' · ') })
 }
 
 function dlCleanup(task) {
@@ -453,7 +453,7 @@ export function cancelDownload() {
     }
   }
   if (typeof task.wake === 'function') task.wake()
-  updateProgress({ statusText: '正在取消…' })
+  downloadProgress.statusText = '正在取消…'
 }
 
 export async function downloadFile(key) {
@@ -614,8 +614,8 @@ export async function downloadFile(key) {
     dlHide()
   } catch (error) {
     const aborted = task.aborted || (error && error.name === 'AbortError')
-    dlCleanup(task)
     await dlDropWritable(task)
+    dlCleanup(task)
     dlHide()
     if (aborted) toast('已取消下载', false)
     else toast('下载失败：' + ((error && error.message) || error), false)

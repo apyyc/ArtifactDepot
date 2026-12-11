@@ -5,8 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { toastState } from '../../src/composables/useToast'
 import { browseState } from '../../src/stores/browse'
-import { downloadFile } from '../../src/stores/download'
-import { hideProgress, progressState } from '../../src/stores/progress'
+import { downloadFile, downloadProgress } from '../../src/stores/download'
 import { setToken, settings } from '../../src/stores/session'
 
 const CONTENT = new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8])
@@ -48,7 +47,7 @@ beforeEach(() => {
   settings.download.chunk_size = 4
   settings.download.chunk_concurrency = 2
   settings.download.request_timeout_seconds = 60
-  hideProgress()
+  downloadProgress.visible = false
   toastState.text = ''
 })
 
@@ -59,7 +58,7 @@ afterEach(() => {
     delete window.showSaveFilePicker
   }
   setToken('')
-  hideProgress()
+  downloadProgress.visible = false
 })
 
 describe('downloadFile', () => {
@@ -84,7 +83,7 @@ describe('downloadFile', () => {
     expect(writable.close).toHaveBeenCalled()
     expect(writes.map((write) => write.position)).toEqual([0, 4])
     expect(writes.map((write) => write.data.byteLength)).toEqual([4, 4])
-    expect(progressState.visible).toBe(false)
+    expect(downloadProgress.visible).toBe(false)
     expect(toastState.text).toContain('下载完成')
   })
 
@@ -102,6 +101,6 @@ describe('downloadFile', () => {
     expect(clicks[0]).toContain('/api/objects/download?')
     expect(clicks[0]).toContain('token=admin')
     expect(toastState.text).toContain('已开始下载')
-    expect(progressState.visible).toBe(false)
+    expect(downloadProgress.visible).toBe(false)
   })
 })

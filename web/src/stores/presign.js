@@ -8,8 +8,6 @@ import { toast } from '../composables/useToast'
 import { copyText } from '../utils/clipboard'
 import { fmtSize } from '../utils/format'
 import { browseState } from './browse'
-import { dlActive } from './download'
-import { hideProgress, showProgress, updateProgress } from './progress'
 import { currentToken } from './session'
 
 const DEFAULT_CONFIG = {
@@ -47,6 +45,13 @@ export const presignState = reactive({
 })
 
 let packageTask = null
+
+export const packageProgress = reactive({
+  visible: false,
+  name: '',
+  percent: 0,
+  statusText: '',
+})
 
 export function hoursRange(config = presignState.config) {
   const min = Math.max(0.1, Math.round((Number(config.expire_min_seconds) || 60) / 3600 * 10) / 10)
@@ -219,34 +224,24 @@ function pkgStopTimer(task) {
   }
 }
 
-function pkgShow(name) {
-  showProgress({
-    title: '正在打包目录',
-    name: name || '',
-    percent: 0,
-    statusText: '准备打包…',
-    hint: '打包在服务端后台进行；完成后链接即可下载。取消打包会作废该链接并删除包。',
-    showCancelDownload: false,
-    showPackageActions: true,
-  })
-}
-
 function pkgRender(state) {
   const percent = Math.max(0, Math.min(100, Number(state.percent) || 0))
   const parts = [pkgStateLabel(state)]
   if (state.files_total) parts.push('文件 ' + (state.files_done || 0) + '/' + state.files_total)
   if (state.bytes_total) parts.push(fmtSize(state.bytes_done || 0) + ' / ' + fmtSize(state.bytes_total))
   parts.push(percent.toFixed(1) + '%')
-  updateProgress({ percent, statusText: parts.join(' · ') })
+  Object.assign(packageProgress, { percent, statusText: parts.join(' · ') })
 }
 
 export function trackPackage(linkId, name) {
   if (packageTask) pkgStopTimer(packageTask)
-  packageTask = { linkId, timer: null, modalVisible: false }
-  if (!dlActive()) {
-    pkgShow(name)
-    packageTask.modalVisible = true
-  }
+  packageTask = { linkId, timer: null }
+  Object.assign(packageProgress, {
+    visible: true,
+    name,
+    percent: 0,
+    statusText: '准备打包…',
+  })
   pkgPoll()
 }
 
@@ -272,8 +267,7 @@ async function pkgPoll() {
   }
   if (packageTask !== task) return
 
-  if (task.modalVisible && dlActive()) task.modalVisible = false
-  if (task.modalVisible) pkgRender(state)
+  if (packageProgress.visible) pkgRender(state)
 
   if (state.state === 'ready') {
     pkgDone(task)
@@ -289,7 +283,7 @@ async function pkgPoll() {
 function pkgDone(task) {
   if (packageTask !== task) return
   pkgStopTimer(task)
-  if (task.modalVisible) hideProgress()
+  packageProgress.visible = false
   packageTask = null
   presignState.note = '目录打包完成，链接现在可以下载了。'
   presignState.noteVisible = true
@@ -299,7 +293,7 @@ function pkgDone(task) {
 function pkgFail(task, message) {
   if (packageTask !== task) return
   pkgStopTimer(task)
-  if (task.modalVisible) hideProgress()
+  packageProgress.visible = false
   packageTask = null
   presignState.note = (message || '目录打包失败') + '（链接已作废，可重新生成）'
   presignState.noteVisible = true
@@ -309,8 +303,7 @@ function pkgFail(task, message) {
 
 export function hidePackageProgress() {
   if (!packageTask) return
-  if (packageTask.modalVisible) hideProgress()
-  packageTask.modalVisible = false
+  packageProgress.visible = false
   toast('打包在后台继续，完成后会提示')
 }
 
@@ -328,8 +321,9 @@ export async function cancelPackage() {
   } catch {
     // 链接可能已失效：仍然清理本地状态
   }
+  if (packageTask !== task) return
   pkgStopTimer(task)
-  if (task.modalVisible) hideProgress()
+  packageProgress.visible = false
   packageTask = null
   closePresign()
   toast('已取消打包，链接已作废')

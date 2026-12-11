@@ -13,11 +13,11 @@ def test_dir_link_ui_markers(frontend_source):
     assert "downloadDir" in frontend_source
     assert "openPresign" in frontend_source
     assert "'dir'" in frontend_source and "'file'" in frontend_source
-    # 打包进度：复用下载进度弹窗，含取消打包 / 后台进行
+    # 打包进度弹窗：取消打包 / 后台进行
     assert "trackPackage" in frontend_source and "pkgStateLabel" in frontend_source
     assert "/api/objects/signed-links/" in frontend_source and "/package" in frontend_source
     assert "/package/cancel" in frontend_source
-    assert 'id="dlTitle"' in frontend_source
+    assert 'id="packageProgressTitle"' in frontend_source
     assert 'id="pkgCancelBtn"' in frontend_source and 'id="pkgBgBtn"' in frontend_source
     # 签名链接弹窗的目录提示 / 打包状态提示
     assert 'id="psKindHint"' in frontend_source and 'id="psPackageNote"' in frontend_source
