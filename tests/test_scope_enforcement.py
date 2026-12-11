@@ -327,7 +327,7 @@ def test_audit_respects_prefix_scope(ctx):
 def test_non_shared_token_cannot_escalate(ctx):
     c, _, _ = ctx
     actor = _new_token(c, user="delegated", role="custom",
-                       scopes=["token:write", "token:delete"], allow_buckets=["demo"])
+                       scopes=["token:write", "token:update", "token:delete"], allow_buckets=["demo"])
     me = {"token": actor}
 
     # (a) 把资源范围放宽为「全部 bucket」→ 403
@@ -337,8 +337,10 @@ def test_non_shared_token_cannot_escalate(ctx):
     assert r.status_code == 403
     assert "全部 bucket" in _detail(r)
 
-    # (b) 更新自己，把 allow_buckets 清空 → 403
-    r = c.put(f"/api/tokens/{actor}", params=me, json={"allow_buckets": []})
+    # (b) 把受限目标的 allow_buckets 清空 → 403
+    target = _new_token(c, user="target", role="custom",
+                        scopes=["token:write"], allow_buckets=["demo"])
+    r = c.put(f"/api/tokens/{target}", params=me, json={"allow_buckets": []})
     assert r.status_code == 403
     assert "全部 bucket" in _detail(r)
 
@@ -365,7 +367,7 @@ def test_non_shared_token_cannot_escalate(ctx):
     assert r.status_code == 200, r.text
     ok_child = r.json()["data"]["token"]
 
-    r = c.put(f"/api/tokens/{actor}", params=me,
+    r = c.put(f"/api/tokens/{target}", params=me,
               json={"scopes": ["token:write", "token:delete"], "allow_buckets": ["demo"]})
     assert r.status_code == 200, r.text
 

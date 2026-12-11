@@ -15,6 +15,7 @@ export const tokensState = reactive({
   reveal: false,
   loading: false,
   expanded: [],
+  grantableScopes: [],
   availableBuckets: [],
   bucketsLoaded: false,
   bucketsLoading: false,
@@ -37,13 +38,16 @@ export const tokensState = reactive({
 })
 
 let registryRequest = null
+let registryShowsPlain = false
 
 watch(currentToken, () => {
   registryRequest = null
+  registryShowsPlain = false
   tokensState.loading = false
   tokensState.reveal = false
   tokensState.tokens = []
   tokensState.expanded = []
+  tokensState.grantableScopes = []
 }, { flush: 'sync' })
 
 export function isExpanded(tokenKey) {
@@ -187,19 +191,38 @@ export async function loadTokens() {
   const pending = registryRequest = {}
   tokensState.loading = true
   try {
-    const query = tokensState.reveal ? '?reveal=true' : ''
-    if (!tokensState.reveal) tokensState.tokens = []
+    const reveal = tokensState.reveal
+    const query = reveal ? '?reveal=true' : ''
+    if (!reveal && registryShowsPlain) {
+      tokensState.tokens = []
+      registryShowsPlain = false
+    }
     const body = await request('/api/tokens' + query, { token })
     if (registryRequest !== pending) return
     const mapping = (body && body.data) || {}
     const rows = Object.values(mapping)
     rows.sort((a, b) => Number(!!b.is_env_admin) - Number(!!a.is_env_admin)
       || String(a.user).localeCompare(String(b.user)))
+    registryShowsPlain = reveal
     tokensState.tokens = rows
+    tokensState.grantableScopes = body?.grantable_scopes || []
   } catch (error) {
     if (registryRequest === pending) toast(error.message || String(error), false)
   } finally {
     if (registryRequest === pending) tokensState.loading = false
+  }
+}
+
+export async function saveTokenScopes(recordId, scopes) {
+  const token = currentToken()
+  await request('/api/tokens/by-id/' + encodeURIComponent(recordId) + '/scopes', {
+    method: 'PATCH',
+    token,
+    body: { scopes },
+  })
+  if (token === currentToken()) {
+    toast('已保存权限')
+    await loadTokens()
   }
 }
 

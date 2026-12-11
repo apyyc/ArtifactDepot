@@ -534,7 +534,7 @@ GET /api/auth/check?token=<token>
 
 ## 五、Token 管理
 
-以下接口分别需要 `token:read` / `token:write` / `token:delete`；管理员共享 token 放行全部。token 通过 query 或 `Authorization` 传递。
+以下接口分别需要 `token:read` / `token:write` / `token:update` / `token:delete`；管理员共享 token 放行全部。token 通过 query 或 `Authorization` 传递。
 
 ### 5.1 查看注册表
 
@@ -560,9 +560,10 @@ GET /api/tokens?reveal=true
 ```
 POST /api/tokens
 PUT  /api/tokens/{value}
+PATCH /api/tokens/by-id/{record_id}/scopes
 ```
 
-**鉴权**：`token:write`。
+**鉴权**：POST 创建新令牌需 `token:write`。修改其他令牌的权限点、角色或资源范围需 `token:update`。通过 POST 重新登记并修改权限时，两项权限都需要。PUT 仅修改用户名、说明、过期或启用状态时使用 `token:write`。
 
 **POST 请求体**：
 
@@ -579,13 +580,15 @@ PUT  /api/tokens/{value}
 
 **PUT 请求体**（字段均可选）：`user`、`role`、`scopes`、`allow_buckets`、`allow_prefixes`、`expires_at`、`description`、`enabled`。未传字段保留；传 `role` 而未传 `scopes` 时按角色预设重置。
 
+**PATCH 请求体**：`{"scopes": ["object:list"]}`。注册表会为操作者可编辑的其他令牌返回 `record_id`，并在响应顶层返回操作者可授予的 `grantable_scopes`。服务重启或找不到记录时重新查询注册表。保存后写入 `token_update` 审计。
+
 规则：
 
 - 新 token 长度须在 `token.min_length`–`token.max_length`（默认 5–30），越界 `400`；覆写既有 token 不校验长度。
 - 显式 token 含 `/` 时 `PUT /api/tokens/{value}` 路径不可用，建议使用 URL-safe 字符（`[A-Za-z0-9_-]`）。
 - 非共享 token 不能授予超出自身 scope/bucket/前缀的权限，也不能修改/删除更大的 token（`403`）。
 - `POST` 显式传入已存在 token 时按 `PUT` 合并语义更新，审计记 `token_update`。
-- 响应：`data` 为 token 记录，**仅本次返回明文 `token`**。
+- POST 返回令牌明文。PUT 和 PATCH 返回脱敏的令牌记录。
 
 ### 5.3 移除 token
 
@@ -682,7 +685,8 @@ GET /api/docs/{name}?raw=1    # text/plain 原文
 | GET | `/api/objects/uploads` | `upload:abort`（内部接口） |
 | GET | `/api/tokens` | `token:read` |
 | POST | `/api/tokens` | `token:write` |
-| PUT | `/api/tokens/{value}` | `token:write` |
+| PUT | `/api/tokens/{value}` | `token:update`（权限）或 `token:write`（其他字段） |
+| PATCH | `/api/tokens/by-id/{record_id}/scopes` | `token:update` |
 | DELETE | `/api/tokens` | `token:delete` |
 | GET | `/api/audit` | `audit:read` |
 
@@ -758,7 +762,7 @@ GET /api/auth/permissions
 
 `permissions` 每项为 `{key, group, label, method, path, write}`；`upload`/`download`/`ui`/`token`/`package` 下发对应运行参数。
 
-### 10.2 权限点（22 条）
+### 10.2 权限点（23 条）
 
 | 权限点 | 接口 | 说明 |
 |---|---|---|
@@ -780,7 +784,8 @@ GET /api/auth/permissions
 | `link:list` | GET `/api/objects/signed-links` | 列签名链接 |
 | `link:revoke` | POST `/api/objects/signed-links/{link_id}/revoke` | 作废签名链接 |
 | `token:read` | GET `/api/tokens` | 查看注册表 |
-| `token:write` | POST `/api/tokens`、PUT `/api/tokens/{value}` | 创建/更新 token |
+| `token:write` | POST `/api/tokens`、PUT `/api/tokens/{value}` | 创建、登记和修改令牌的基本信息 |
+| `token:update` | PUT `/api/tokens/{value}`、PATCH `/api/tokens/by-id/{record_id}/scopes` | 修改已有令牌权限 |
 | `token:delete` | DELETE `/api/tokens` | 移除 token |
 | `audit:read` | GET `/api/audit` | 查询审计 |
 | `config:write` | GET/POST `/api/config`、POST `/api/config/reload` | 修改站点配置（不能轮换 access_token） |
@@ -797,7 +802,7 @@ GET /api/auth/permissions
 | `auditor` | bucket:list, object:list, audit:read, token:read |
 | `user` | bucket:list, bucket:create, object:list, object:head, object:download, object:upload, upload:initiate/chunk/complete/abort, object:mkdir, object:rename, link:create, link:list, link:revoke |
 | `custom` | 按勾选，可为空 |
-| `admin` | 全部 22 个权限点 |
+| `admin` | 全部 23 个权限点 |
 
 ### 10.4 生成 Token
 

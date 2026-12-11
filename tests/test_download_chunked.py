@@ -12,7 +12,7 @@
 - Range：206 + Content-Range、首/中/尾/后缀区间内容正确；416；多区间不 500；
   每个 Range 审计 size=实际字节、partial=true；完整 GET size=整文件
 - 并发多 Range 请求内容正确（httpx ASGITransport + asyncio.gather）
-- 权限目录不新增 scope（仍 22 条）
+- 权限目录不新增 scope（仍 23 条）
 """
 import asyncio
 import hashlib
@@ -371,7 +371,7 @@ def test_threaded_clients_head_and_range(ctx, files):
 def test_permission_catalog_unchanged(ctx):
     c, _, _, _ = ctx
     d = c.get("/api/auth/permissions").json()["data"]
-    assert len(d["permissions"]) == 22
+    assert len(d["permissions"]) == 23
     keys = {p["key"] for p in d["permissions"]}
     assert "object:download" in keys
     assert not any(k.startswith("download:") for k in keys), "分块下载复用 object:download，不新增权限点"

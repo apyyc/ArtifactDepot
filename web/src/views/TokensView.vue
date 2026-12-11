@@ -54,7 +54,12 @@
                 <td><span :style="tokenStatus(record).style">{{ tokenStatus(record).text }}</span></td>
                 <td>
                   <span v-if="record.is_env_admin" class="muted tk-env-admin">环境配置</span>
-                  <button v-else class="danger" type="button" @click="removeToken(record)">移除</button>
+                  <div v-else class="tk-row-actions">
+                    <button v-if="record.record_id" class="ghost" type="button" @click="openScopeEditor(record)">
+                      编辑权限
+                    </button>
+                    <button class="danger" type="button" @click="removeToken(record)">移除</button>
+                  </div>
                 </td>
               </tr>
               <tr v-if="isExpanded(record.token)" class="tk-detail-row">
@@ -90,6 +95,38 @@
       </div>
       <p class="muted tk-registry-help">点击权限点数查看明细。只有环境配置的管理员可以查看令牌明文。</p>
     </div>
+
+    <dialog ref="scopeDialog" class="modal tk-scope-dialog" aria-labelledby="tkScopeTitle" @close="editingRecord = null">
+      <form v-if="editingRecord" class="tk-scope-form" @submit.prevent="submitScopeEditor">
+        <div class="tk-scope-header">
+          <h3 id="tkScopeTitle">编辑权限</h3>
+          <p class="muted">{{ editingRecord.user }} · <span class="mono">{{ editingRecord.token }}</span></p>
+        </div>
+        <div class="tk-scope-options">
+          <fieldset v-for="group in editableGroups" :key="group.name" class="tk-scope-options-group">
+            <legend>{{ group.name }}</legend>
+            <label v-for="permission in group.items" :key="permission.key" :title="permission.key">
+              <input
+                v-model="editedScopes"
+                type="checkbox"
+                :value="permission.key"
+                :disabled="savingScopes || !tokensState.grantableScopes.includes(permission.key)"
+              />
+              <span>{{ permission.label }}</span>
+            </label>
+          </fieldset>
+          <p v-if="!editableGroups.length" class="muted">权限目录暂不可用。</p>
+        </div>
+        <p v-if="scopeError" class="block-error" role="alert">{{ scopeError }}</p>
+        <footer class="tk-scope-footer">
+          <span class="muted" aria-live="polite">已选 {{ editedScopes.length }} 项</span>
+          <button class="ghost" type="button" autofocus @click="closeScopeEditor">取消</button>
+          <button type="submit" :disabled="savingScopes || !editableGroups.length">
+            {{ savingScopes ? '保存中…' : '保存权限' }}
+          </button>
+        </footer>
+      </form>
+    </dialog>
 
     <div class="card">
       <h3 class="card-title">生成本轮 Token（逐接口勾选）</h3>
@@ -232,11 +269,11 @@
 </template>
 
 <script setup>
-import { computed, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 
 import TokenField from '../components/TokenField.vue'
 import { activeTab } from '../stores/ui'
-import { publicCatalog } from '../stores/session'
+import { currentToken, publicCatalog } from '../stores/session'
 import {
   applyRolePreset,
   catalogGroups,
@@ -254,6 +291,7 @@ import {
   onBucketTextInput,
   reloadConfig,
   removeToken,
+  saveTokenScopes,
   scopePreview,
   selectAllScopes,
   selectScopesByWrite,
@@ -269,6 +307,44 @@ import {
 defineOptions({ name: 'TokensView' })
 
 const preview = computed(() => scopePreview())
+const scopeDialog = ref(null)
+const editingRecord = ref(null)
+const editedScopes = ref([])
+const scopeError = ref('')
+const savingScopes = ref(false)
+const editableGroups = computed(catalogGroups)
+
+async function openScopeEditor(record) {
+  editingRecord.value = record
+  editedScopes.value = [...(record.scopes || [])]
+  scopeError.value = ''
+  await nextTick()
+  if (editingRecord.value) scopeDialog.value.showModal()
+  loadCatalogIfNeeded()
+}
+
+async function submitScopeEditor() {
+  const record = editingRecord.value
+  if (savingScopes.value || !record || !editableGroups.value.length) return
+  savingScopes.value = true
+  scopeError.value = ''
+  try {
+    await saveTokenScopes(record.record_id, editedScopes.value)
+    if (record === editingRecord.value) closeScopeEditor()
+  } catch (error) {
+    if (record === editingRecord.value) scopeError.value = error.message || String(error)
+  } finally {
+    savingScopes.value = false
+  }
+}
+
+function closeScopeEditor() {
+  if (scopeDialog.value?.open) scopeDialog.value.close()
+  editingRecord.value = null
+}
+
+watch(currentToken, closeScopeEditor)
+
 let catalogInitialized = false
 
 watch(() => tokensState.role, (role) => {
@@ -292,7 +368,10 @@ watch(() => publicCatalog.value, (catalog) => {
 }, { immediate: true })
 
 watch(activeTab, (tab) => {
-  if (tab !== 'tokens') return
+  if (tab !== 'tokens') {
+    closeScopeEditor()
+    return
+  }
   loadCatalogIfNeeded()
   loadTokenBuckets(false)
 }, { immediate: true })
@@ -323,6 +402,108 @@ watch(activeTab, (tab) => {
 
 .tk-registry-help {
   margin: 8px 0 0;
+}
+
+.tk-row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.tk-row-actions button {
+  white-space: nowrap;
+}
+
+.tk-scope-dialog {
+  box-sizing: border-box;
+  width: min(580px, calc(100% - 32px));
+  min-width: 0;
+  padding: 0;
+  border: 1px solid #dfe4ee;
+  color: #303133;
+}
+
+.tk-scope-dialog::backdrop {
+  background: rgb(26 34 51 / 45%);
+}
+
+.tk-scope-form {
+  display: flex;
+  flex-direction: column;
+  max-height: min(720px, calc(100dvh - 32px));
+}
+
+.tk-scope-header,
+.tk-scope-footer {
+  padding: 14px 18px;
+}
+
+.tk-scope-header {
+  background: #fff;
+  color: inherit;
+  border-bottom: 1px solid #ebeef5;
+}
+
+.tk-scope-header h3,
+.tk-scope-header p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.tk-scope-header p {
+  margin-top: 4px;
+}
+
+.tk-scope-options {
+  min-height: 0;
+  overflow: auto;
+  padding: 12px 18px;
+}
+
+.tk-scope-options-group {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));
+  gap: 4px 12px;
+  min-width: 0;
+  margin: 0 0 8px;
+  padding: 5px 0 10px;
+  border: 0;
+  border-bottom: 1px solid #ebeef5;
+}
+
+.tk-scope-options-group legend {
+  padding: 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.tk-scope-options-group label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  font-size: 13px;
+}
+
+.tk-scope-options-group label:has(:disabled) {
+  color: #767d89;
+}
+
+.tk-scope-form .block-error {
+  margin: 0 18px 10px;
+}
+
+.tk-scope-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+  border-top: 1px solid #ebeef5;
+}
+
+.tk-scope-footer > span {
+  margin-right: auto;
 }
 
 .tk-catalog-group {

@@ -150,7 +150,8 @@ ArtifactDepot/
 | GET | `/api/objects/signed-links/{link_id}/package` | 目录打包状态/进度（`link:create`；内部接口，`include_in_schema=false`） | - |
 | POST | `/api/objects/signed-links/{link_id}/package/cancel` | 取消目录打包并作废链接（`link:create`；内部接口） | - |
 | GET/POST/DELETE | `/api/tokens` | Token 注册表管理（`token:read/write/delete`；默认脱敏前 2 + 后 4） | - |
-| PUT | `/api/tokens/{value}` | 更新 token 权限/范围/过期/启用状态（`token:write`） | - |
+| PUT | `/api/tokens/{value}` | 更新令牌权限与范围（`token:update`），或更新基本信息（`token:write`） | - |
+| PATCH | `/api/tokens/by-id/{record_id}/scopes` | 用注册表的记录标识更新权限点（`token:update`） | - |
 | GET/POST | `/api/config` | 运行时配置快照 / 在线写回 config.json 并热加载（`config:write`；`include_in_schema=false`） | - |
 | POST | `/api/config/reload` | 手动重载配置（`config:write` 或管理员共享 token） | - |
 | GET | `/api/auth/permissions` | 权限点/接口目录（公开） | - |
@@ -278,7 +279,7 @@ ArtifactDepot/
   `upload_id` 严格字符集校验、会话目录二次确认落在 depot 内；删除/清理不跟随符号链接。
   内部目录 `.artifactdepot-uploads` 被列表 / 目录大小统计 / ZIP 打包跳过，并被 `bulk_delete(mode="all")` 与
   `rename_object` **显式跳过**，防止误删/搬走活跃上传；客户端 key 不允许隐藏路径段，无法直接操作内部目录。
-  **不新增权限点**（权限点为 22 条；OpenAPI 操作数不变、旧 token 无需变更），`initiate` 响应只回传
+  复用已有分片上传权限，`initiate` 响应只回传
   `uploaded` 等相对信息、**不回显服务端绝对路径**；服务端按**单进程**运行（不要 `--workers`），
   registry 仅作索引、磁盘才是唯一事实源。
 

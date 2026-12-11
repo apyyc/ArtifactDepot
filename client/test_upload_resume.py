@@ -263,7 +263,6 @@ def server(tmp_path_factory):
     config = {
         "depot_dir": str(depot),
         "meta_dir": str(meta),
-        "access_token": TOKEN,
         "host": "127.0.0.1",
         "port": port,
         "require_read_token": False,
@@ -279,6 +278,7 @@ def server(tmp_path_factory):
             env.pop(key, None)
     env.update({
         "ARTIFACT_DEPOT_CONFIG": str(config_path),
+        "ARTIFACT_DEPOT_ACCESS_TOKEN": TOKEN,
         "ARTIFACT_DEPOT_ENV": str(work / ".env.not-exist"),
         "PYTHONPATH": str(PROJECT / "src"),
         "PYTHONUNBUFFERED": "1",

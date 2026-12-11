@@ -1937,6 +1937,9 @@ class TokensTab(ttk.Frame):
             rec = self.token_rows[int(sel[0][1:])]
         except Exception:
             return
+        if rec.get("is_env_admin"):
+            messagebox.showinfo("移除 Token", "管理员令牌由环境配置管理", parent=self)
+            return
         token = str(rec.get("token") or "")
         if "****" in token:
             token = ask_text(self, "移除 Token", "该行已脱敏，请输入完整 token 以移除：") or ""

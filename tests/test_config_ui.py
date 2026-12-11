@@ -13,7 +13,7 @@
 - `.env` 覆盖：写文件成功但 effective 仍取 .env，响应 overridden 标注
 - 新增配置项：upload.session_cleanup_interval_seconds /
   ui.file_page_size / ui.audit_page_size
-- 配置接口不进入 OpenAPI（操作数仍 34），权限点 22
+- 配置接口不进入 OpenAPI（操作数为 35），权限点 23
 - 网页静态标记：配置标签页、表单容器、data-action 处理器
 """
 import json
@@ -206,8 +206,8 @@ def test_config_routes_hidden_from_openapi_and_counts_stable(ctx):
     spec = c.get("/openapi.json").json()
     assert "/api/config" not in spec["paths"]
     ops = {(m.upper(), p) for p, item in spec["paths"].items() for m in item}
-    assert len(ops) == 34
-    assert len(c.get("/api/auth/permissions").json()["data"]["permissions"]) == 22
+    assert len(ops) == 35
+    assert len(c.get("/api/auth/permissions").json()["data"]["permissions"]) == 23
 
 
 def test_frontend_config_tab_markers(frontend_source):

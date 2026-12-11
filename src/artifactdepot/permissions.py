@@ -63,6 +63,8 @@ PERMISSION_CATALOG = [
      "method": "GET", "path": "/api/tokens", "write": False},
     {"key": "token:write", "group": "Token 管理", "label": "生成 / 登记 token",
      "method": "POST", "path": "/api/tokens", "write": True},
+    {"key": "token:update", "group": "Token 管理", "label": "修改其他 Token 的权限点",
+     "method": "PATCH", "path": "/api/tokens/by-id/{record_id}/scopes", "write": True},
     {"key": "token:delete", "group": "Token 管理", "label": "移除 token",
      "method": "DELETE", "path": "/api/tokens", "write": True},
 

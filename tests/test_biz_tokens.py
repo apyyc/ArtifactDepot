@@ -656,6 +656,56 @@ def test_r7_post_overwrite_is_update_not_full_replace(ctx):
 # #13 PUT /api/tokens/{value}
 # ===========================================================================
 
+def test_token_update_permission_is_independent_and_works_with_masked_rows(ctx):
+    c, _, depot, _ = ctx
+    target = _create(c, user="editable", token="legacy/token+1", role="custom", scopes=["object:list"])
+    writer = _create(c, user="writer", role="custom", scopes=["token:write", "object:list"])
+    editor = _create(c, user="editor", role="custom",
+                     scopes=["token:read", "token:update", "object:list", "object:head"])
+    reader = _create(c, user="reader", role="custom", scopes=["token:read"])
+    broad = _create(c, user="broader", role="admin")
+
+    params = {"token": writer}
+    update = {"scopes": ["object:list", "object:head"]}
+    url = "/api/tokens/" + writer
+    assert c.post("/api/tokens", params=params,
+                  json={"user": "new", "role": "custom", "scopes": ["object:list"]}).status_code == 200
+    assert c.put(url, params=params, json={"description": "metadata"}).status_code == 200
+    for patch in ({"scopes": []}, {"role": "custom"}, {"allow_buckets": ["demo"]}):
+        r = c.put(url, params=params, json=patch)
+        assert r.status_code == 403 and "token:update" in _detail(r)
+    r = c.post("/api/tokens", params=params, json={"user": "editable", "token": target, "scopes": []})
+    assert r.status_code == 403 and "token:update" in _detail(r)
+
+    result = c.get("/api/tokens", params={"token": editor}).json()
+    rows = {row["user"]: row for row in result["data"].values()}
+    assert target not in json.dumps(result)
+    assert "record_id" not in rows["editor"]
+    assert "record_id" not in rows["broader"]
+    assert "token:update" in result["grantable_scopes"]
+    masked_id = rows["editable"]["record_id"]
+    path = f"/api/tokens/by-id/{masked_id}/scopes"
+    assert c.patch(path, json=update).status_code == 401
+    assert c.patch(path, params={"token": reader}, json=update).status_code == 403
+    assert c.patch(path, params={"token": editor}, json={"scopes": ["object:delete"]}).status_code == 403
+    assert c.patch(path, params={"token": editor}, json={"scopes": ["typo"]}).status_code == 400
+    assert c.patch("/api/tokens/by-id/stale/scopes", params={"token": editor}, json=update).status_code == 404
+
+    assert c.patch(path, params={"token": editor}, json=update).status_code == 200
+    assert _check(c, target).json()["data"]["scopes"] == update["scopes"]
+    assert _raw(depot)[target]["user"] == "editable"
+    assert _raw(depot)[broad]["role"] == "admin"
+    assert any(row["action"] == "token_update" and row["actor"] == "editor"
+               for row in _audit_rows(depot))
+
+    own_id = next(row["record_id"] for row in c.get("/api/tokens", params={"token": ADMIN})
+                  .json()["data"].values() if row["user"] == "editor")
+    assert c.patch(f"/api/tokens/by-id/{own_id}/scopes", params={"token": editor},
+                   json=update).status_code == 403
+    assert c.put(f"/api/tokens/{editor}", params={"token": editor},
+                 json=update).status_code == 403
+
+
 def test_put_requires_token_write_scope(ctx):
     """C：无 token 401 / 无效 401 / 缺 token:write 403，目标与审计零变化。"""
     c, _, depot, _ = ctx
@@ -813,7 +863,7 @@ def test_put_r5_restricted_actor_cannot_touch_broader_or_escalate(ctx):
     c, _, depot, _ = ctx
     broad = _create(c, user="broad", role="admin")
     actor = _create(c, user="narrow", role="custom",
-                    scopes=["token:write", "token:read", "object:list"],
+                    scopes=["token:write", "token:read", "token:update", "object:list"],
                     allow_buckets=["demo"])
     _warm(c, actor)
     before_broad = _raw(depot)[broad].copy()
@@ -826,24 +876,25 @@ def test_put_r5_restricted_actor_cannot_touch_broader_or_escalate(ctx):
     assert _raw(depot)[broad] == before_broad
     assert len(_audit_rows(depot)) == n_audit
 
-    # 更新后越界：加 bucket / 加 scope / 清空 bucket / role=admin
+    target = _create(c, user="target", role="custom", scopes=["object:list"],
+                     allow_buckets=["demo"])
+    # 目标在范围内，更新后的权限或范围超出授权时仍拒绝。
     for body in ({"allow_buckets": ["demo", "secret"]},
                  {"scopes": ["object:delete"]},
                  {"allow_buckets": []},
                  {"role": "admin"}):
-        before = _raw(depot)[actor].copy()
+        before = _raw(depot)[target].copy()
         n_audit = len(_audit_rows(depot))
-        r = c.put(f"/api/tokens/{actor}", params={"token": actor}, json=body)
+        r = c.put(f"/api/tokens/{target}", params={"token": actor}, json=body)
         assert r.status_code == 403, (body, r.text)
-        assert _raw(depot)[actor] == before, body
+        assert _raw(depot)[target] == before, body
         assert len(_audit_rows(depot)) == n_audit, body
 
-    # 正向：自身范围内更新成功，且真实生效
-    r = c.put(f"/api/tokens/{actor}", params={"token": actor},
+    r = c.put(f"/api/tokens/{target}", params={"token": actor},
               json={"description": "ok", "scopes": ["token:write", "object:list"]})
     assert r.status_code == 200, r.text
-    assert _raw(depot)[actor]["description"] == "ok"
-    assert _raw(depot)[actor]["allow_buckets"] == ["demo"]
+    assert _raw(depot)[target]["description"] == "ok"
+    assert _raw(depot)[target]["allow_buckets"] == ["demo"]
 
 
 def test_put_enable_disable_state_transition(ctx):

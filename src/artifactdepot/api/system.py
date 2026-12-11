@@ -3,8 +3,9 @@
 
 """系统 API：健康检查、bucket 列表、权限目录、Token 注册表管理、审计查询、token 校验"""
 import hashlib
-
+import hmac
 import os
+import secrets
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import Response
@@ -13,8 +14,8 @@ from typing import List, Optional
 
 from artifactdepot import netutil, storage
 from artifactdepot.auth import (
-    Principal, check_admin_token, ensure_can_grant, extract_token, optional_read_principal,
-    read_requires_token, require_scope, resolve_principal,
+    Principal, check_admin_token, ensure_can_grant, ensure_scope, extract_token, optional_read_principal,
+    read_requires_token, require_principal, require_scope, resolve_principal,
     resource_allowed,
 )
 from artifactdepot.config import (ConfigError, config_snapshot, get_config,
@@ -225,6 +226,20 @@ async def create_bucket(body: CreateBucketRequest, request: Request,
 # Token 注册表管理
 # ---------------------------------------------------------------------------
 
+_TOKEN_RECORD_ID_KEY = secrets.token_bytes(32)
+
+
+def _token_record_id(token: str) -> str:
+    return hmac.new(_TOKEN_RECORD_ID_KEY, token.encode("utf-8"), "sha256").hexdigest()
+
+
+def _check_token_grant(actor: Principal, rec: dict, action: str) -> None:
+    ensure_can_grant(actor, scopes=rec.get("scopes") or [],
+                     allow_buckets=rec.get("allow_buckets") or [],
+                     allow_prefixes=rec.get("allow_prefixes") or {},
+                     action=action)
+
+
 def _record_public(token: str, rec: dict, reveal: bool) -> dict:
     out = dict(rec)
     out["token"] = token if reveal else _mask_token(token)
@@ -250,24 +265,33 @@ async def list_tokens(request: Request,
             "enabled": True, "expired": False, "expires_at": "",
             "description": "由环境配置管理",
         }
+    can_edit = actor.has_scope("token:update")
     for tok, rec in mapping.items():
-        if plain:
-            data[tok] = _record_public(tok, rec, True)
-            continue
-        # 脱敏 key 冲突（前 2 + 后 4 相同）时追加短哈希兜底，避免互相覆盖；
-        # 正常情况下展示的就是「前2 + **** + 后4」，不带任何后缀。
-        key = _mask_token(tok)
-        if key in data:
+        item = _record_public(tok, rec, plain)
+        key = item["token"]
+        if not plain and key in data:
+            # 同一脱敏值的多个记录保留独立的键。
             digest = hashlib.sha256(tok.encode("utf-8")).hexdigest()[:6]
-            key = f"{_mask_token(tok)}-{digest}"
+            key = f"{key}-{digest}"
+            base = key
             n = 2
             while key in data:
-                key = f"{_mask_token(tok)}-{digest}-{n}"
+                key = f"{base}-{n}"
                 n += 1
-        item = _record_public(tok, rec, False)
-        item["token"] = key          # 展示值与 dict key 保持一致（前端按 key 移除）
+        item["token"] = key
+        if can_edit and tok != actor.token:
+            try:
+                _check_token_grant(actor, rec, "更新")
+            except HTTPException as exc:
+                if exc.status_code != 403:
+                    raise
+            else:
+                item["record_id"] = _token_record_id(tok)
         data[key] = item
-    return {"code": 0, "message": "success", "data": data}
+    result = {"code": 0, "message": "success", "data": data}
+    if can_edit:
+        result["grantable_scopes"] = [scope for scope in ALL_SCOPES if actor.has_scope(scope)]
+    return result
 
 
 class TokenEntry(BaseModel):
@@ -294,6 +318,11 @@ async def add_token_entry(body: TokenEntry, request: Request,
       这样不会因为「重新登记一次」就把资源范围静默放宽为全部 bucket、或把
       已禁用 / 已过期的 token 复活。
     """
+    with storage.state_lock():
+        return _add_token_entry(body, request, actor)
+
+
+def _add_token_entry(body: TokenEntry, request: Request, actor: Principal):
     legacy = (body.role in ("", None) and body.scopes is None
               and body.allow_buckets is None and body.allow_prefixes is None
               and not (body.expires_at or "").strip()
@@ -312,8 +341,7 @@ async def add_token_entry(body: TokenEntry, request: Request,
         updatable = ("user", "role", "scopes", "allow_buckets",
                      "allow_prefixes", "expires_at", "description")
         patch = {f: getattr(body, f) for f in updatable if f in explicit}
-        resp = await update_token_entry(
-            existing_token, TokenUpdate(**patch), request, actor)
+        resp = _update_token_entry(existing_token, TokenUpdate(**patch), request, actor)
         data = dict(resp.get("data") or {})
         # POST 契约要回带明文：调用方本就持有该 token 字符串
         data["token"] = existing_token
@@ -324,18 +352,12 @@ async def add_token_entry(body: TokenEntry, request: Request,
         # 目标 token 若**已存在**，无论 legacy 登记还是普通覆写，都等同于「修改既有 token」，
         # 因此必须先校验目标现有授权不超出自己（否则可以把更大的 token 降级、
         # 甚至把已禁用的 token 直接覆写复活）。用原始记录判断，避免 disabled/expired 被当作新 token。
-        pat = (body.token or "").strip()
-        raw_tokens = storage._read_tokens_raw() if pat else {}
-        existing = (storage._normalize_token_record(raw_tokens[pat], pat)
-                    if pat and pat in raw_tokens else None)
-        if existing is not None:
-            ensure_can_grant(actor, scopes=existing.get("scopes") or [],
-                             allow_buckets=existing.get("allow_buckets") or [],
-                             allow_prefixes=existing.get("allow_prefixes") or {},
-                             action="登记")
+        if overwriting:
+            existing = storage._normalize_token_record(raw_existing[existing_token], existing_token)
+            _check_token_grant(actor, existing, "登记")
         if legacy:
             # 旧协议「仅登记 token+user」：新建时按 role=user 预设建立，也要校验
-            if existing is None:
+            if not overwriting:
                 ensure_can_grant(actor, scopes=role_scopes(DEFAULT_ROLE) or [],
                                  allow_buckets=[], allow_prefixes={}, action="登记")
         else:
@@ -374,12 +396,36 @@ class TokenUpdate(BaseModel):
     enabled: Optional[bool] = None
 
 
+class TokenScopesUpdate(BaseModel):
+    scopes: List[str]
+
+
+@router.patch("/api/tokens/by-id/{record_id}/scopes")
+async def update_token_scopes(record_id: str, body: TokenScopesUpdate, request: Request,
+                              actor: Principal = Depends(require_scope("token:update"))):
+    """通过注册表中的记录标识修改权限点。"""
+    with storage.state_lock():
+        for value in storage._read_tokens_raw():
+            if _token_record_id(value) == record_id:
+                return _update_token_entry(value, TokenUpdate(scopes=body.scopes), request, actor)
+    raise HTTPException(404, detail="Token 记录已变更，请重新查询注册表")
+
+
 @router.put("/api/tokens/{value}")
-async def update_token_entry(value: str, body: TokenUpdate, request: Request,
-                             actor: Principal = Depends(require_scope("token:write"))):
-    """更新已有 token 的权限（不传则沿用原值）"""
+async def update_token_entry(value: str, body: TokenUpdate, request: Request):
+    """更新已有 token 的记录（不传字段则沿用原值）。"""
+    actor = await require_principal(request)
+    return _update_token_entry(value, body, request, actor)
+
+
+def _update_token_entry(value: str, body: TokenUpdate, request: Request, actor: Principal):
+    changes_permissions = (body.scopes is not None or bool((body.role or "").strip())
+                           or body.allow_buckets is not None or body.allow_prefixes is not None)
+    ensure_scope(actor, "token:update" if changes_permissions else "token:write")
     if check_admin_token(value):
         raise HTTPException(403, detail="管理员令牌由环境配置管理")
+    if changes_permissions and value == actor.token:
+        raise HTTPException(403, detail="请使用其他有权限的令牌修改此记录")
     with storage.state_lock():
         raw = storage._read_tokens_raw()
         if value not in raw:
@@ -387,10 +433,7 @@ async def update_token_entry(value: str, body: TokenUpdate, request: Request,
         rec = storage._normalize_token_record(raw[value], value)
         # 防提权（第一道）：不能改动「自身范围之外」的既有 token。
         # 否则受限用户可以把一个更大的 token 降级/改写为自身范围（实测曾返回 200）。
-        ensure_can_grant(actor, scopes=rec.get("scopes") or [],
-                         allow_buckets=rec.get("allow_buckets") or [],
-                         allow_prefixes=rec.get("allow_prefixes") or {},
-                         action="更新")
+        _check_token_grant(actor, rec, "更新")
         if body.user is not None and body.user.strip():
             rec["user"] = body.user.strip()
         if body.role is not None and body.role.strip():
@@ -438,10 +481,7 @@ async def update_token_entry(value: str, body: TokenUpdate, request: Request,
         storage.validate_scope_range(rec.get("allow_buckets"), rec.get("allow_prefixes"))
         # 防提权：校验**更新后的最终授权**不超出操作者自身范围。
         # 这同时覆盖「目标 token 本来就比自己大」的情况（不允许受限用户改动更大的 token）。
-        ensure_can_grant(actor, scopes=rec.get("scopes") or [],
-                         allow_buckets=rec.get("allow_buckets") or [],
-                         allow_prefixes=rec.get("allow_prefixes") or {},
-                         action="更新")
+        _check_token_grant(actor, rec, "更新")
         raw[value] = rec
         storage._save_tokens(raw)
     storage.audit("token_update", "", "", actor.actor,

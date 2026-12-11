@@ -1,9 +1,9 @@
 // Copyright 2026 apyyc
 // SPDX-License-Identifier: Apache-2.0
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
-import { mount } from '@vue/test-utils'
+import { flushPromises, mount } from '@vue/test-utils'
 
 import TokensView from '../../src/views/TokensView.vue'
 import { publicCatalog, setToken } from '../../src/stores/session'
@@ -54,6 +54,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  vi.unstubAllGlobals()
   publicCatalog.value = null
   setToken('')
 })
@@ -116,6 +117,40 @@ describe('TokensView', () => {
     expect(row.text()).toContain('永久')
     expect(row.text()).not.toContain('移除')
     expect(wrapper.get('#admToken').attributes('type')).toBe('password')
+    wrapper.unmount()
+  })
+
+  it('edits a masked record without sending its displayed token', async () => {
+    const record = {
+      record_id: 'editable-id', user: 'Alice', token: 'al****9876',
+      role: 'custom', scopes: ['object:list'],
+    }
+    tokensState.tokens = [record]
+    tokensState.grantableScopes = ['object:list', 'object:upload']
+    const fetchMock = vi.fn(async (url) => new Response(JSON.stringify({
+      data: url === '/api/tokens' ? {
+        [record.token]: { ...record, scopes: ['object:list', 'object:upload'] },
+      } : {},
+    })))
+    vi.stubGlobal('fetch', fetchMock)
+    const wrapper = mount(TokensView)
+    const dialog = wrapper.get('dialog').element
+    dialog.showModal = () => { dialog.open = true }
+    dialog.close = () => { dialog.open = false }
+
+    await wrapper.findAll('#tokensBody button').find(button => button.text() === '编辑权限').trigger('click')
+    expect(dialog.open).toBe(true)
+    expect(wrapper.get('dialog').text()).toContain(record.token)
+    await wrapper.get('dialog input[value="object:upload"]').setValue(true)
+    await wrapper.get('dialog form').trigger('submit')
+    await flushPromises()
+
+    const [url, options] = fetchMock.mock.calls[0]
+    expect(url).toBe('/api/tokens/by-id/editable-id/scopes')
+    expect(options.method).toBe('PATCH')
+    expect(JSON.parse(options.body)).toEqual({ scopes: ['object:list', 'object:upload'] })
+    expect(wrapper.get('#tokensBody').text()).toContain('2 项')
+    expect(dialog.open).toBe(false)
     wrapper.unmount()
   })
 

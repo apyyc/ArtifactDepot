@@ -1508,12 +1508,7 @@ def add_token(token: str, user: str, role: str = "", scopes=None,
     user = (user or "").strip()
     settings = get_token_settings()
     min_len, max_len = int(settings["min_length"]), int(settings["max_length"])
-    generated = False
-    if not token:
-        admin_token = get_config().get("access_token", "")
-        while not token or token == admin_token:
-            token = secrets.token_urlsafe(max_len)[:max_len]
-        generated = True
+    generated = not token
     if not user:
         raise HTTPException(400, detail="user 不能为空")
 
@@ -1589,6 +1584,10 @@ def add_token(token: str, user: str, role: str = "", scopes=None,
     expires_at = validate_expires_at(expires_at)
     with state_lock():
         raw = _read_tokens_raw()
+        if generated:
+            admin_token = get_config().get("access_token", "")
+            while not token or token == admin_token or token in raw:
+                token = secrets.token_urlsafe(max_len)[:max_len]
         existing = _normalize_token_record(raw.get(token, {}), token) if token in raw else None
         rec = _default_token_record(user, role)
         rec["scopes"] = clean_scopes
