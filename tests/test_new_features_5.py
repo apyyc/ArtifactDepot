@@ -31,8 +31,9 @@ def ctx(tmp_path, monkeypatch):
     cfg = tmp_path / "cfg.json"
     cfg.write_text(json.dumps({
         "depot_dir": str(depot), "meta_dir": "",
-        "access_token": ADMIN, "ui_enabled": True, "max_upload_mb": 0,
+        "ui_enabled": True, "max_upload_mb": 0,
     }), encoding="utf-8")
+    monkeypatch.setenv("ARTIFACT_DEPOT_ACCESS_TOKEN", ADMIN)
     monkeypatch.setenv("ARTIFACT_DEPOT_CONFIG", str(cfg))
     monkeypatch.setenv("ARTIFACT_DEPOT_ENV", str(tmp_path / "none.env"))
     import artifactdepot.config as config
@@ -201,26 +202,19 @@ def test_config_endpoints_still_hidden_and_openapi_count(ctx):
     assert len(c.get("/api/auth/permissions").json()["data"]["permissions"]) == 22
 
 
-def test_config_write_cannot_rotate_access_token(ctx):
-    """config:write 用户 token 不能轮换管理员共享令牌（403），其他配置项仍可改。"""
+def test_config_write_can_update_settings_but_not_the_env_token(ctx):
     c, cfg = ctx["client"], ctx["cfg"]
-    old = json.loads(cfg.read_text(encoding="utf-8"))["access_token"]
     cfgw = _token(c, user="cfg-guard", scopes=["config:write"])
+    before = cfg.read_bytes()
     r = c.post("/api/config", params={"token": cfgw},
-               json={"values": {"access_token": "hijack-token-0123456789"}})
-    assert r.status_code == 403, r.text
-    assert "仅管理员共享令牌" in r.text
-    assert json.loads(cfg.read_text(encoding="utf-8"))["access_token"] == old
-    # 管理员仍可轮换
-    assert c.get("/api/config", params={"token": ADMIN}).status_code == 200
-    # 其他配置项可改；占位符/空值保持原令牌
+               json={"values": {"access_token": "new-token-0123456789"}})
+    assert r.status_code == 400, r.text
+    assert "ARTIFACT_DEPOT_ACCESS_TOKEN" in r.text
+    assert cfg.read_bytes() == before
     assert c.post("/api/config", params={"token": cfgw},
                   json={"values": {"max_upload_mb": 3}}).status_code == 200
-    assert c.post("/api/config", params={"token": cfgw},
-                  json={"values": {"access_token": "********"}}).status_code == 200
-    assert c.post("/api/config", params={"token": cfgw},
-                  json={"values": {"access_token": ""}}).status_code == 200
-    assert json.loads(cfg.read_text(encoding="utf-8"))["access_token"] == old
+    assert "access_token" not in json.loads(cfg.read_bytes())
+    assert c.get("/api/config", params={"token": ADMIN}).status_code == 200
 
 
 def test_config_update_is_serialized(tmp_path, monkeypatch):
@@ -231,8 +225,9 @@ def test_config_update_is_serialized(tmp_path, monkeypatch):
     cfg = tmp_path / "cfg.json"
     cfg.write_text(json.dumps({
         "depot_dir": str(tmp_path / "depot"), "meta_dir": "",
-        "access_token": ADMIN, "ui": {"file_page_size": 200, "audit_page_size": 500},
+        "ui": {"file_page_size": 200, "audit_page_size": 500},
     }), encoding="utf-8")
+    monkeypatch.setenv("ARTIFACT_DEPOT_ACCESS_TOKEN", ADMIN)
     monkeypatch.setenv("ARTIFACT_DEPOT_CONFIG", str(cfg))
     monkeypatch.setenv("ARTIFACT_DEPOT_ENV", str(tmp_path / "none.env"))
     import artifactdepot.config as config

@@ -47,5 +47,7 @@ def built_index() -> str:
 
 @pytest.fixture(autouse=True)
 def _isolate_config_env(tmp_path, monkeypatch):
+    monkeypatch.delenv("ARTIFACT_DEPOT_ACCESS_TOKEN", raising=False)
+    monkeypatch.delenv("WAREHOUSE_ACCESS_TOKEN", raising=False)
     monkeypatch.setenv("ARTIFACT_DEPOT_ENV", str(tmp_path / ".env.not-exist"))
     yield

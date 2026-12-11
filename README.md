@@ -238,7 +238,7 @@ PYTHONPATH=src .venv/bin/python -m uvicorn artifactdepot.main:app --host 0.0.0.0
 - 默认部署根为 `~/SERVER/artifactdepot`；默认目录不可写时，`config`、`data`、`state` 会分别回退到 `${XDG_DATA_HOME:-~/.local/share}/artifactdepot/{config,data,state}`。可用 `--deploy-root` 或环境变量 `DEPLOY_ROOT` 修改；显式指定的目录不可写时脚本直接报错。
 - 默认使用 host 网络，容器内 `127.0.0.1` 即宿主机；`--port-map` 改为端口映射，`--network-host` 显式指定 host 网络。
 - 自启方式：Podman 生成 systemd user 服务（`--no-systemd` 跳过），Docker 使用 `--restart=always`。
-- 管理员令牌：编辑 `<部署根>/config/config.json`（首次部署已用生产模板播种）或同目录 `.env` 中的 `access_token`，然后重启容器（`podman restart artifactdepot` 或 `docker restart artifactdepot`）。脚本接受的 `--token` 参数当前不会传入容器，见「已知问题」。
+- 管理员令牌：在 `<部署根>/config/.env` 设置 `access_token` 后重启容器，也可在部署时传入 `ARTIFACT_DEPOT_ACCESS_TOKEN` 或 `--token`。从旧版本升级前，将现用令牌从 JSON 迁至 env，并从 JSON 删除该字段。保留原值可继续验证已有 HMAC 预签名下载 URL。
 - 其他参数：`--data-dir`、`--state-dir`、`--config-dir`、`--config <文件>`、`--meta-dir`、`--no-volume`、`--stop`、`--rm`。
 
 ### 首次使用
@@ -282,7 +282,6 @@ PYTHONPATH=src .venv/bin/python -m uvicorn artifactdepot.main:app --host 0.0.0.0
 | `depot_dir` | `./depot` | 对象存储根目录；容器部署使用 `/data/depot` |
 | `meta_dir` | `""` | 状态文件目录；留空表示放在 `depot_dir` 根下，生产建议 `/data/state` |
 | `host` / `port` | `0.0.0.0` / `8004` | 监听地址与端口 |
-| `access_token` | `admin` | 管理员共享令牌；生产环境必须替换为至少 16 位随机串 |
 | `max_upload_mb` | `0` | 单文件上传上限（MB），`0` 表示不限 |
 | `ui_enabled` / `metrics_enabled` | `true` / `true` | 是否启用网页界面与 `/metrics` |
 | `require_read_token` | `false` | 读接口（`/api/buckets`、`/api/objects/list`）是否也要求 token |
@@ -327,7 +326,7 @@ PYTHONPATH=src .venv/bin/python -m uvicorn artifactdepot.main:app --host 0.0.0.0
 
 - 网页「配置」标签页与 `POST /api/config` 可在线修改 `config.json` 并热加载；`POST /api/config/reload` 重新读取磁盘配置，返回 `changed` 与 `needs_restart`。
 - `host`、`port`、`depot_dir`、`meta_dir`、`cors_origins`、`allowed_hosts`、`upload.staging_dir` 修改后需要重启。
-- 配置写回使用原子写与 600 权限，密钥字段脱敏；`access_token` 留空表示保持原值，且具备 `config:write` 的用户 token 不能轮换管理员令牌。
+- 配置写回使用原子写与 600 权限。共享管理员令牌通过 `.env` 或进程环境变量配置，保存网页配置时会移除旧 JSON 中的凭据字段。
 - [config.production.json](src/artifactdepot/config/config.production.json) 是生产模板，运行时不会读取。首次部署时由 `deploy_container.sh` 复制到 `<部署根>/config/config.json`，之后直接编辑该文件；不要把它改名覆盖仓库内的 `config.json`。
 
 ## 使用说明
@@ -488,7 +487,7 @@ cd <ArtifactDepot 仓库目录>
 ./deploy_container.sh
 ```
 
-5. 首次部署后编辑 `<部署根>/config/config.json`，设置 `access_token`，然后重启容器。
+5. 首次部署后编辑 `<部署根>/config/.env`，设置 `access_token`，然后重启容器。
 
 升级时挂载目录不变，重新导入镜像并再次执行 `deploy_container.sh` 即可原地沿用配置与数据。部署脚本不构建镜像；镜像标签取自 [VERSION](VERSION)，也可用环境变量 `IMAGE_TAG` 覆盖。
 
@@ -513,13 +512,9 @@ cd <ArtifactDepot 仓库目录>
 - 分片上传的会话注册表保存在进程内，启动时从数据盘扫描重建，因此服务以单进程运行（镜像内 supervisor 启动单个 uvicorn，未启用 `--workers`），也不要让多个实例共用同一 `depot_dir`。
 - [sync_artifacts.sh](sync_artifacts.sh) 是通用的 rsync 产物同步脚本，目标地址需在 [sync_artifacts.conf](sync_artifacts.conf) 中按实际环境填写。
 
-### 已知问题
-
-- [deploy_container.sh](deploy_container.sh) 接受 `--token` 参数以及 `ARTIFACT_DEPOT_ACCESS_TOKEN` 环境变量，但当前版本只解析、未注入容器（脚本帮助文本仍描述为经临时 env-file 注入）。请改用 `<部署根>/config/config.json` 或同目录 `.env` 配置后再重启容器。
-
 ## 安全说明
 
-- **令牌**：默认共享令牌 `admin` 仅用于内网开箱即用，生产环境必须替换为至少 16 位随机串；弱令牌会在启动时告警，设置 `ARTIFACT_DEPOT_STRICT_CONFIG=1` 时会拒绝启动。
+- **令牌**：管理员令牌仅从环境配置读取。生产环境请设置至少 16 位随机串。未设置或使用弱令牌时会启动告警，启用 `ARTIFACT_DEPOT_STRICT_CONFIG=1` 时会拒绝启动。
 - **传输**：优先使用 `Authorization: Bearer` 传递令牌，访问日志会将 `token`、`tk`、`sig` 等参数脱敏。服务本身不内置 TLS 终止，跨网或公网访问应置于反向代理或网关之后。
 - **权限**：22 个权限点与 9 种角色预设；写操作需要对应的权限点与资源范围；目录仅允许为空时删除；批量删除必须输入目录名确认；`config:write` 不能轮换 `access_token`。
 - **读接口**：`/api/buckets` 与 `/api/objects/list` 默认匿名可读，适用于内网部署；需要限制读取时设置 `require_read_token=true`，并通过 token 授予 `bucket:list` 与 `object:list`。`/api/objects/head` 与 `/api/objects/download` 始终需要 token 或签名链接。
@@ -535,8 +530,7 @@ cd <ArtifactDepot 仓库目录>
 | 现象 | 原因与解决 |
 |---|---|
 | 上传或下载提示「无效的访问令牌」 | token 未登记、已过期或已禁用；先用 `GET /api/auth/check` 自测，必要时在「Token 管理」中重建 |
-| 默认 `admin` 令牌能否直接使用 | 仅适用于内网联调；生产环境必须替换为强随机串 |
-| 部署后如何设置管理员令牌 | 编辑 `<部署根>/config/config.json`（或同目录 `.env`）中的 `access_token`，再执行 `podman restart artifactdepot` 或 `docker restart artifactdepot` |
+| 部署后如何设置管理员令牌 | 编辑 `<部署根>/config/.env` 中的 `access_token` 后重启容器，或重新部署并传入 `ARTIFACT_DEPOT_ACCESS_TOKEN` |
 | 一次下载出现多条审计 | 分块并发下载对每个 Range 请求各写一条 `download` 审计（`partial=true`，`size` 为区间字节数）；`HEAD` 记为 `head=true` 且 `size=0`；完整 GET 只有一条 |
 | 下载返回 416 | 请求区间越界，或下载期间对象被替换导致大小变化；重新 `HEAD` 探测后再下载 |
 | 打开目录签名链接返回 409「目录打包中」 | 后台还在扫描/打包；等进度完成后再打开。若打包失败，链接会自动作废，需重新生成（可在「签名链接」页查看状态） |

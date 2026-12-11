@@ -170,7 +170,7 @@ do_start() {
   echo "     Swagger 文档 http://${HOST_IP}:${HOST_PORT}/docs"
   echo "     健康检查     http://${HOST_IP}:${HOST_PORT}/health"
   echo ""
-  echo "   提示: 若写入 401，用 --token 或 ARTIFACT_DEPOT_ACCESS_TOKEN 设共享 access_token，"
+  echo "   提示: 若写入 401，在 config/.env 或 ARTIFACT_DEPOT_ACCESS_TOKEN 中设置管理员令牌，"
   echo "         或在成员列表查用户 token 后填写"
 }
 

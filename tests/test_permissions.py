@@ -27,11 +27,12 @@ def client(tmp_path, monkeypatch):
     depot.mkdir()
     monkeypatch.setenv("ARTIFACT_DEPOT_CONFIG", str(tmp_path / "cfg.json"))
     (tmp_path / "cfg.json").write_text(
-        '{"depot_dir": "%s", "meta_dir": "", "access_token": "%s", '
-        '"ui_enabled": true, "max_upload_mb": 0}' % (depot, ADMIN),
+        '{"depot_dir": "%s", "meta_dir": "", '
+        '"ui_enabled": true, "max_upload_mb": 0}' % depot,
         encoding="utf-8",
     )
     # config 是进程级缓存，测试间必须重置
+    monkeypatch.setenv("ARTIFACT_DEPOT_ACCESS_TOKEN", ADMIN)
     import artifactdepot.config as config
     config._CONFIG = None
     from artifactdepot.main import app

@@ -169,20 +169,11 @@ async def update_runtime_config(body: ConfigUpdateRequest, request: Request,
                                 actor: Principal = Depends(require_scope("config:write"))):
     """在线修改 config.json 并热加载（管理员共享 token 或具备 `config:write` 的 token）。
 
-    只接受已知配置项；写盘原子、重载失败自动回滚。`access_token` 留空或提交脱敏占位符
-    表示保持原值。被 .env / 环境变量覆盖的字段会写入文件但不会生效，响应 `overridden`
+    只接受可编辑配置项；写盘原子、重载失败自动回滚。被 .env / 环境变量覆盖的字段
+    会写入文件但不会生效，响应 `overridden`
     会明确列出。该接口不进入 OpenAPI，避免改变对外操作数。
     """
     values = body.values or {}
-    # 防提权：config:write 只允许改配置项，不允许轮换管理员共享令牌
-    # （access_token 是超级管理员凭据，轮换等价于接管整个实例）。
-    if not actor.is_admin and isinstance(values, dict):
-        raw_tok = values.get("access_token")
-        if raw_tok is not None and str(raw_tok).strip() not in ("", "********"):
-            raise HTTPException(
-                403,
-                detail="仅管理员共享令牌可修改 access_token（config:write 不能轮换管理员令牌）",
-            )
     try:
         result = update_config_file(values)
     except ConfigError as e:

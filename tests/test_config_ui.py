@@ -9,7 +9,7 @@
 - 在线修改热生效（upload/ui/download 等）并写回 config.json
 - 需重启项（port 等）写文件但 effective 暂不变化，响应 needs_restart
 - 未知配置项 / 越界 / 非法类型 → 400 且文件不变；写盘 0600
-- access_token 留空保持原值；提交新值后旧令牌失效、新令牌可用
+- 管理员令牌仅从 env 读取，不能通过配置接口写回
 - `.env` 覆盖：写文件成功但 effective 仍取 .env，响应 overridden 标注
 - 新增配置项：upload.session_cleanup_interval_seconds /
   ui.file_page_size / ui.audit_page_size
@@ -38,9 +38,10 @@ def ctx(tmp_path, monkeypatch):
     cfg = tmp_path / "cfg.json"
     cfg.write_text(json.dumps({
         "depot_dir": str(depot), "meta_dir": "",
-        "access_token": ADMIN, "ui_enabled": True, "max_upload_mb": 0,
+        "access_token": "legacy-json-admin", "ui_enabled": True, "max_upload_mb": 0,
         "upload": {"chunk_size_mb": 8, "max_chunk_mb": 64},
     }), encoding="utf-8")
+    monkeypatch.setenv("ARTIFACT_DEPOT_ACCESS_TOKEN", ADMIN)
     monkeypatch.setenv("ARTIFACT_DEPOT_CONFIG", str(cfg))
     monkeypatch.setenv("ARTIFACT_DEPOT_ENV", str(tmp_path / ".env"))
     import artifactdepot.config as config
@@ -100,7 +101,7 @@ def test_snapshot_contains_schema_file_values_and_masked_secret(ctx):
     assert d["groups"] == ["基础", "网络与安全", "界面", "上传",
                            "下载", "签名链接", "目录打包", "系统/审计", "令牌"]
     keys = {f["key"] for f in d["schema"]}
-    assert {"depot_dir", "access_token", "upload.chunk_size_mb",
+    assert {"depot_dir", "upload.chunk_size_mb",
             "upload.session_cleanup_interval_seconds",
             "ui.file_page_size",
             "ui.audit_page_size", "download.chunk_size_mb",
@@ -111,7 +112,8 @@ def test_snapshot_contains_schema_file_values_and_masked_secret(ctx):
     # 文件值 / 生效值都存在，密钥一律脱敏
     assert d["values"]["upload"]["chunk_size_mb"] == 8
     assert d["effective"]["upload"]["chunk_size_mb"] == 8
-    assert d["values"]["access_token"] == "********"
+    assert "access_token" not in keys
+    assert "access_token" not in d["values"]
     assert d["effective"]["access_token"] == "********"
     assert "access_token" not in d["restart_required"]
     assert "port" in d["restart_required"]
@@ -163,17 +165,15 @@ def test_invalid_or_unknown_values_rejected_without_writing(ctx):
     assert stat.S_IMODE(cfg.stat().st_mode) == 0o600
 
 
-def test_access_token_empty_keeps_existing_and_new_value_rotates(ctx):
+def test_config_save_rejects_admin_token_and_removes_legacy_json_value(ctx):
     c, cfg = ctx["client"], ctx["cfg"]
-    assert _save(c, {"access_token": ""}).status_code == 200
-    assert _get_config(c)["values"]["access_token"] == "********"
-    # 新令牌：旧令牌立即 401，新令牌可继续
-    r = _save(c, {"access_token": NEW_ADMIN})
-    assert r.status_code == 200, r.text
-    assert c.get("/api/config", params={"token": ADMIN}).status_code == 401
-    d = _get_config(c, NEW_ADMIN)
-    assert d["values"]["access_token"] == "********"
-    assert _file(cfg)["access_token"] == NEW_ADMIN
+    before = cfg.read_bytes()
+    assert _save(c, {"access_token": NEW_ADMIN}).status_code == 400
+    assert cfg.read_bytes() == before
+    assert c.get("/api/config", params={"token": NEW_ADMIN}).status_code == 401
+    assert _save(c, {"max_upload_mb": 20}).status_code == 200
+    assert "access_token" not in _file(cfg)
+    assert _get_config(c)["effective"]["access_token"] == "********"
 
 
 def test_dotenv_override_is_reported_not_effective(ctx):
@@ -249,14 +249,14 @@ def test_null_and_wrong_container_types_rejected(ctx):
 
 
 def test_missing_config_file_uses_effective_baseline(ctx):
-    """配置文件缺失时部分更新不得把 access_token 等其它配置重置为默认值。"""
+    """配置文件缺失时以生效配置为基线，且不得把 env 令牌写到文件。"""
     c, cfg = ctx["client"], ctx["cfg"]
     cfg.unlink()
     r = _save(c, {"max_upload_mb": 7})
     assert r.status_code == 200, r.text
     assert cfg.is_file()
     data = _file(cfg)
-    assert data["access_token"] == ADMIN, "partial update lost admin token"
+    assert "access_token" not in data
     assert data["max_upload_mb"] == 7
     assert stat.S_IMODE(cfg.stat().st_mode) == 0o600
     assert _get_config(c)["effective"]["max_upload_mb"] == 7

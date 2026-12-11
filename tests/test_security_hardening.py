@@ -30,10 +30,11 @@ def _make_client(tmp_path, monkeypatch, access_token=ADMIN):
     depot.mkdir()
     cfg = tmp_path / "cfg.json"
     cfg.write_text(
-        '{"depot_dir": "%s", "meta_dir": "", "access_token": "%s", '
-        '"ui_enabled": true, "max_upload_mb": 0}' % (depot, access_token),
+        '{"depot_dir": "%s", "meta_dir": "", '
+        '"ui_enabled": true, "max_upload_mb": 0}' % depot,
         encoding="utf-8",
     )
+    monkeypatch.setenv("ARTIFACT_DEPOT_ACCESS_TOKEN", access_token)
     monkeypatch.setenv("ARTIFACT_DEPOT_CONFIG", str(cfg))
     import artifactdepot.config as config
     config._CONFIG = None

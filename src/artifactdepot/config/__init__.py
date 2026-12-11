@@ -34,9 +34,7 @@ DEFAULT = {
                                                # 留空 = 放在 depot_dir 下；设了则单独放该目录（相对按 depot_dir 解析）
     "host": "0.0.0.0",                        # 监听地址
     "port": 8004,                             # 服务端口
-    "access_token": "admin",                  # 管理员/工具共享令牌；内置默认 admin（开箱即用）
-                                              # 生产/公网部署必须改成 >=16 位随机串（否则启动告警，
-                                              # 设 ARTIFACT_DEPOT_STRICT_CONFIG=1 会直接拒绝启动）
+    "access_token": "",                       # 管理员共享令牌，仅从 .env 或环境变量加载
     "max_upload_mb": 0,                       # 单文件上传上限（0 = 不限）
     "ui_enabled": True,                       # 是否启用网页 UI
     "metrics_enabled": True,                  # 是否暴露 /metrics（Prometheus 文本格式）
@@ -163,7 +161,7 @@ def _read_env(path: Path) -> dict:
         key = key.strip()
         val = val.strip().strip('"').strip("'")
         if key and val != "":
-            # 空值视为「未设置」，避免模板 .env 里的 access_token= 覆盖 config.json
+            # 空值视为「未设置」，模板中的空行不覆盖已有设置
             out[key] = val
     return out
 
@@ -277,6 +275,8 @@ def _load_config_full(strict: bool = False):
         cfg.update(_read_json(Path(path), strict=strict))
     else:
         cfg.update(_read_json(_default_config_path(), strict=strict))
+
+    cfg["access_token"] = ""  # 忽略部署中遗留的 JSON 令牌
 
     # 2) .env（字段名；优先级高于 config.json）
     for key, val in _read_env(_env_path()).items():
@@ -632,7 +632,7 @@ def config_warnings(cfg: dict | None = None) -> list:
     out = list(_ENV_WARNINGS)
     tok = str(cfg.get("access_token", "") or "").strip()
     if not tok:
-        out.append("access_token 为空：管理/写接口将返回 401；"
+        out.append("access_token 为空：共享管理员令牌未启用；"
                    "请在 config/.env 里写 access_token=...（或设置环境变量 ARTIFACT_DEPOT_ACCESS_TOKEN）")
     elif tok.lower() in WEAK_ACCESS_TOKENS or len(tok) < 12:
         out.append(f"access_token 过弱（长度 {len(tok)}）：生产环境请改用 >=16 位随机串")
@@ -693,8 +693,6 @@ _CONFIG_FIELD_META = {
     "host": {"label": "监听地址", "group": "网络与安全", "type": "string", "restart": True},
     "port": {"label": "监听端口", "group": "网络与安全", "type": "int", "restart": True,
              "min": 1, "max": 65535},
-    "access_token": {"label": "管理员共享令牌", "group": "网络与安全", "type": "secret",
-                     "desc": "留空表示保持现有值；修改后请用新令牌继续操作"},
     "max_upload_mb": {"label": "单文件上传上限（MB）", "group": "上传", "type": "int",
                       "min": 0, "max": 1048576, "desc": "0=不限；分片会话总量也受此上限约束"},
     "trusted_proxies": {"label": "可信代理 IP/CIDR", "group": "网络与安全", "type": "list",
@@ -801,6 +799,8 @@ def config_schema() -> list[dict]:
     def walk(prefix: str, node: dict) -> None:
         for key, value in node.items():
             path = f"{prefix}.{key}" if prefix else key
+            if path == "access_token":
+                continue
             if isinstance(value, dict):
                 walk(path, value)
                 continue
@@ -942,6 +942,7 @@ def config_snapshot() -> dict:
         error = str(e)
     if not isinstance(file_cfg, dict):
         file_cfg = {}
+    file_cfg.pop("access_token", None)
     schema = config_schema()
     file_flat = _flatten_config(file_cfg)
     sources = _config_sources(file_flat)
@@ -1076,7 +1077,7 @@ def update_config_file(values: dict) -> dict:
     """把网页提交的值写回 config.json，并调用 reload_config() 热加载。
 
     - 只接受 schema 中存在的字段（未知字段拒绝，避免拼错键静默无效）；
-    - `access_token` 留空 / 提交脱敏占位符 = 保持原值；
+    - 管理员令牌由环境配置管理，保存时移除 JSON 中遗留的 access_token；
     - 写盘失败、重载失败会回滚到原文件并抛 ConfigError；
     - 返回 {ok, changed, needs_restart, warnings, overridden, path}。
 
@@ -1100,13 +1101,15 @@ def _update_config_file_locked(values: dict) -> dict:
     if not isinstance(file_cfg, dict):
         file_cfg = {}
     if not path.is_file():
-        # 配置文件缺失时以“当前生效配置”为基线，避免只提交一个字段就把管理员令牌等
-        # 其它配置重置成默认值（尤其是 access_token 会导致页面立刻失去管理权限）。
-        file_cfg = copy.deepcopy(get_config())
+        # 配置文件缺失时以当前生效配置为基线。
+        file_cfg = get_config()
 
     merged = copy.deepcopy(file_cfg)
+    merged.pop("access_token", None)
     written = []
     for key, raw in values.items():
+        if key == "access_token":
+            raise ConfigError("管理员令牌请通过 .env 或 ARTIFACT_DEPOT_ACCESS_TOKEN 设置")
         field = schema.get(key)
         if field is None:
             raise ConfigError(f"未知配置项：{key}")

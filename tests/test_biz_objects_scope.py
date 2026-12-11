@@ -62,7 +62,7 @@ ALL_OBJ_SCOPES = [
 
 def _write_config(cfg: Path, depot: Path, extra=None) -> None:
     data = {
-        "depot_dir": str(depot), "meta_dir": "", "access_token": ADMIN,
+        "depot_dir": str(depot), "meta_dir": "",
         "ui_enabled": True, "max_upload_mb": 0,
         "require_read_token": False,
     }
@@ -76,6 +76,7 @@ def ctx(tmp_path, monkeypatch):
     depot.mkdir()
     cfg = tmp_path / "cfg.json"
     _write_config(cfg, depot)
+    monkeypatch.setenv("ARTIFACT_DEPOT_ACCESS_TOKEN", ADMIN)
     monkeypatch.setenv("ARTIFACT_DEPOT_CONFIG", str(cfg))
     monkeypatch.setenv("ARTIFACT_DEPOT_ENV", str(tmp_path / ".env.not-exist"))
     import artifactdepot.config as config

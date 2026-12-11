@@ -51,11 +51,12 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setattr("tempfile.tempdir", str(systmp))
     cfg = tmp_path / "cfg.json"
     cfg.write_text(json.dumps({
-        "depot_dir": str(depot), "meta_dir": "", "access_token": ADMIN,
+        "depot_dir": str(depot), "meta_dir": "",
         "ui_enabled": True, "max_upload_mb": 0,
         # 分片 1MB：用很小的数据就能构造多分片会话（避免测试写大文件）
         "upload": {"chunk_size_mb": 1, "max_chunk_mb": 1},
     }), encoding="utf-8")
+    monkeypatch.setenv("ARTIFACT_DEPOT_ACCESS_TOKEN", ADMIN)
     monkeypatch.setenv("ARTIFACT_DEPOT_CONFIG", str(cfg))
     monkeypatch.setenv("ARTIFACT_DEPOT_ENV", str(tmp_path / ".env.not-exist"))
     import artifactdepot.config as config

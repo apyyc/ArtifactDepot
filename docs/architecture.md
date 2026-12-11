@@ -212,7 +212,7 @@ ArtifactDepot/
 - **配置中心**（网页「配置」标签页，管理员共享令牌或具备 `config:write` 的 token）：`GET /api/config` 返回由 `DEFAULT` 递归生成的
   schema、config.json 文件值、当前生效值、字段来源（config.json/.env/环境变量/default）、需重启项与告警；
   `POST /api/config` 校验类型/范围后原子写回 config.json（0600），再 `reload_config()` 热加载，失败回滚；
-  写入用进程内 `_CONFIG_LOCK` 串行化（防并发保存互相覆盖）；非管理员共享 token **不能提交新的 `access_token`**（403，防提权接管）；
+  写入用进程内 `_CONFIG_LOCK` 串行化（防并发保存互相覆盖）；管理员令牌由环境配置管理（提交 `access_token` 返回 400）；
   `POST /api/config/reload` 重新读取磁盘配置。网页在配置页输入令牌后自动加载（400ms 防抖）。
   两个 config 接口 `include_in_schema=false`，OpenAPI 操作数不变；密钥字段脱敏，`.env`/环境变量覆盖的字段
   会标注「写入文件但不生效」，与 `config/reload` 的 `needs_restart` 语义一致。
@@ -264,13 +264,13 @@ ArtifactDepot/
   `package.max_items` / `package.max_total_mb` 限制资源消耗；`.package` 隐藏且对象 key 校验禁止隐藏段，
   外部无法直接访问，下载只能通过链接；状态/取消接口要求 `link:create` 且仅创建者/管理员；失败/取消自动作废链接，
   过期/次数用完/作废后清理包。注意：链接是能力凭证，持有者可在有效期内下载整目录快照（与文件链接一致）。
-- 共享令牌：`access_token` 默认 `admin`（内置 / `config.json` / `.env`），仅用于内网开箱即用/联调；
+- 共享令牌从 `.env` 的 `access_token` 或进程变量 `ARTIFACT_DEPOT_ACCESS_TOKEN` 读取；
   `admin` 属弱口令会触发启动告警，`ARTIFACT_DEPOT_STRICT_CONFIG=1` 时拒绝启动；生产必须改为 ≥16 位随机串。
 - 分块下载：复用 `object:download`，`HEAD` 探测不新增权限点；每个 Range 独立鉴权、独立写审计；
   签名链接按次数计费时每个 Range 都消耗次数，分块下载应改用 token；`download-bulk` ZIP 无 `Content-Length`，
   不支持分块。
 - 站点配置：`config:write` 权限点可读取配置快照、写回 config.json 并热加载，仅授予可信管理者；
-  但**不能轮换 `access_token`**（403，仅管理员共享 token 可改），避免用户 token 通过配置页接管管理员；
+  管理员令牌的轮换通过环境配置完成；
   `/api/config*` 不进 OpenAPI，无 token 401、缺权限 403。
 - Token 展示与长度：注册表默认只显示**前 2 位 + `****` + 后 4 位**；新建 token 长度受
   `token.min_length` / `token.max_length`（默认 5–30，范围 1–256）约束，越界 400；覆写既有 token 不校验长度。

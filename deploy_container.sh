@@ -135,7 +135,7 @@ usage() {
   --config-dir <路径>    配置目录（首次运行会用生产模板播种 config.json）
   --config <文件>        只挂载单个 config.json（覆盖 --config-dir）
   --meta-dir <容器内路径> 显式覆盖容器内 meta_dir
-  --token <值>           注入 ARTIFACT_DEPOT_ACCESS_TOKEN（经临时 env-file，不出现在命令行）
+  --token <值>           通过 env-file 注入 ARTIFACT_DEPOT_ACCESS_TOKEN
   --no-volume            不挂载任何卷（数据随容器删除，仅调试用）
   --port-map             使用端口映射（默认 host 网络）
   --network-host         使用 host 网络（默认）
@@ -402,6 +402,30 @@ if ! "$TOOL" image inspect "$FULL_IMAGE" >/dev/null 2>&1; then
 fi
 echo "OK: 镜像存在"
 
+# systemd --new 每次启动都会重读 env-file，需保留该文件。
+TOKEN_ENV_ARGS=()
+if [ -n "$ARTIFACT_DEPOT_TOKEN" ]; then
+  if [[ "$ARTIFACT_DEPOT_TOKEN" == *$'\n'* || "$ARTIFACT_DEPOT_TOKEN" == *$'\r'* ]]; then
+    echo "ERROR: 管理员令牌必须为单行" >&2
+    exit 1
+  fi
+  if [ "$DO_SYSTEMD" = true ]; then
+    mkdir -p "$SYSTEMD_DIR"
+    ENV_FILE="$(mktemp "${SYSTEMD_DIR}/.${SERVICE_NAME}.env.XXXXXX")"
+  else
+    ENV_FILE="$(mktemp)"
+  fi
+  printf 'ARTIFACT_DEPOT_ACCESS_TOKEN=%s\n' "$ARTIFACT_DEPOT_TOKEN" > "$ENV_FILE"
+  if [ "$DO_SYSTEMD" = true ]; then
+    TOKEN_ENV_PATH="${SYSTEMD_DIR}/.${SERVICE_NAME}.env"
+    mv -- "$ENV_FILE" "$TOKEN_ENV_PATH"
+    ENV_FILE=""
+  else
+    TOKEN_ENV_PATH="$ENV_FILE"
+  fi
+  TOKEN_ENV_ARGS+=(--env-file "$TOKEN_ENV_PATH")
+fi
+
 # ---------- 2. 清理同名旧容器 ----------
 echo ""
 echo "[2/5] 清理同名旧容器 $CONTAINER_NAME ..."
@@ -546,6 +570,7 @@ CONTAINER_ID="$("$TOOL" run -d \
   "${USER_ARGS[@]}" \
   "${PORT_ARGS[@]}" \
   "${ENV_ARGS[@]}" \
+  "${TOKEN_ENV_ARGS[@]}" \
   "${VOLUME_ARGS[@]}" \
   "$FULL_IMAGE")"
 cleanup_env_file

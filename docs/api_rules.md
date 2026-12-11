@@ -25,7 +25,7 @@ http://<主机IP>:8004
 
 | 身份 | 来源 | 说明 |
 |---|---|---|
-| 管理员/工具 | 配置 `access_token`（共享令牌，默认 `admin`） | 放行全部权限 |
+| 管理员/工具 | `.env` 中的 `access_token` 或 `ARTIFACT_DEPOT_ACCESS_TOKEN` | 放行全部权限 |
 | 用户 | `tokens.json` 注册表（本地维护） | 由 `role` + `scopes` 决定权限，可限定 bucket/路径范围与过期时间 |
 | 签名链接 | `link`+`tk` 或 `expires`+`sig` | 仅用于下载，免 token |
 
@@ -65,7 +65,7 @@ token 传递方式：
 |---|---|
 | `400` | 参数非法（bucket/key、prefix、配置值、token 长度、签名链接上下限、`rename` 的 new_key、批量删除确认等） |
 | `401` | 缺少/无效/过期/禁用令牌；签名无效或过期 |
-| `403` | 权限不足；资源范围越界；越权修改 token；非创建者作废链接；非管理员修改 `access_token` |
+| `403` | 权限不足；资源范围越界；越权修改 token；非创建者作废链接 |
 | `404` | 对象/目录/token/链接/文档不存在；一键下载空目录 |
 | `409` | 目标已存在且 `overwrite=false`；改名目标类型冲突或文件操作失败；上传/分片目标类型冲突；目录签名链接的成品尚未打包完成 |
 | `413` | 超过单文件上传上限或单分片上限 |
@@ -500,7 +500,7 @@ POST /api/config   {"values": {"upload.chunk_size_mb": 16, "token.max_length": 2
 - 原子写回 `config.json`（`0600`）并热加载；失败自动回滚；
 - 配置文件缺失时以当前生效配置为基线；
 - `.env`/环境变量覆盖项会写入文件但不生效，响应 `overridden` 列出；
-- `access_token` 留空或提交 `********` 表示保持原值；仅管理员共享 token 可提交新值；`config:write` 用户 token 提交新值 → `403`；
+- 管理员令牌由环境配置管理。提交 `access_token` 返回 `400`。
 - 进程内串行化写入，避免并发覆盖；
 - 响应：`data={ok,changed,needs_restart,warnings,overridden,path}`。
 
@@ -700,7 +700,6 @@ GET /api/docs/{name}?raw=1    # text/plain 原文
 | `meta_dir` | `""` | 状态文件目录；留空=放在 depot 下（`ARTIFACT_DEPOT_META_DIR`） |
 | `host` | `0.0.0.0` | 监听地址 |
 | `port` | 8004 | 服务端口（`ARTIFACT_DEPOT_PORT`） |
-| `access_token` | `admin` | 管理员共享令牌（`ARTIFACT_DEPOT_ACCESS_TOKEN`）；生产必须改为 ≥16 位随机串 |
 | `max_upload_mb` | 0 | 单文件上传上限（0=不限） |
 | `ui_enabled` | true | 是否启用网页 UI |
 | `metrics_enabled` | true | 是否暴露 `/metrics` |

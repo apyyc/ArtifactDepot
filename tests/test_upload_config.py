@@ -29,7 +29,7 @@ COMPLETE = "/api/objects/complete"
 
 def _write_config(path: Path, depot: Path, upload=None) -> None:
     cfg = {
-        "depot_dir": str(depot), "meta_dir": "", "access_token": ADMIN,
+        "depot_dir": str(depot), "meta_dir": "",
         "ui_enabled": True, "max_upload_mb": 0,
     }
     if upload is not None:
@@ -43,6 +43,7 @@ def ctx(tmp_path, monkeypatch):
     depot.mkdir()
     cfg = tmp_path / "cfg.json"
     _write_config(cfg, depot)
+    monkeypatch.setenv("ARTIFACT_DEPOT_ACCESS_TOKEN", ADMIN)
     monkeypatch.setenv("ARTIFACT_DEPOT_CONFIG", str(cfg))
     monkeypatch.setenv("ARTIFACT_DEPOT_ENV", str(tmp_path / ".env.not-exist"))
     import artifactdepot.config as config
@@ -160,7 +161,7 @@ def test_env_dotted_override(tmp_path, monkeypatch):
     import artifactdepot.config as config
     cfg = tmp_path / "cfg.json"
     env = tmp_path / ".env"
-    cfg.write_text(json.dumps({"access_token": "x", "depot_dir": str(tmp_path)}), encoding="utf-8")
+    cfg.write_text(json.dumps({"depot_dir": str(tmp_path)}), encoding="utf-8")
     env.write_text("upload.chunk_size_mb=2\nupload.chunk_concurrency=1\n"
                    "upload.request_timeout_seconds=600\n", encoding="utf-8")
     monkeypatch.setenv("ARTIFACT_DEPOT_CONFIG", str(cfg))
@@ -178,7 +179,7 @@ def test_upload_limits_are_clamped(tmp_path, monkeypatch):
     import artifactdepot.config as config
     cfg = tmp_path / "cfg.json"
     cfg.write_text(json.dumps({
-        "access_token": "x", "depot_dir": str(tmp_path),
+        "depot_dir": str(tmp_path),
         "upload": {"chunk_size_mb": 999, "chunk_concurrency": 999,
                    "file_concurrency": 0, "request_timeout_seconds": 1},
     }), encoding="utf-8")

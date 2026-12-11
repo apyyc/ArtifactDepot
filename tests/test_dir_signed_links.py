@@ -36,7 +36,7 @@ def ctx(tmp_path, monkeypatch):
     cfg = tmp_path / "cfg.json"
     cfg.write_text(json.dumps({
         "depot_dir": str(depot), "meta_dir": "",
-        "access_token": ADMIN, "ui_enabled": True, "max_upload_mb": 0,
+        "ui_enabled": True, "max_upload_mb": 0,
         "signed_links": {"count_min": 1, "count_max": 10,
                          "expire_min_seconds": 60, "expire_max_seconds": 604800,
                          "allow_directory": True},
@@ -45,7 +45,7 @@ def ctx(tmp_path, monkeypatch):
     }), encoding="utf-8")
     monkeypatch.setenv("ARTIFACT_DEPOT_CONFIG", str(cfg))
     monkeypatch.setenv("ARTIFACT_DEPOT_ENV", str(tmp_path / ".env.not-exist"))
-    monkeypatch.delenv("ARTIFACT_DEPOT_ACCESS_TOKEN", raising=False)
+    monkeypatch.setenv("ARTIFACT_DEPOT_ACCESS_TOKEN", ADMIN)
     config._CONFIG = None
     from artifactdepot.main import app
     from starlette.testclient import TestClient

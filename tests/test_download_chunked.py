@@ -32,7 +32,7 @@ DOWNLOAD = "/api/objects/download"
 
 def _write_config(path: Path, depot: Path, **extra) -> None:
     cfg = {
-        "depot_dir": str(depot), "meta_dir": "", "access_token": ADMIN,
+        "depot_dir": str(depot), "meta_dir": "",
         "ui_enabled": True, "max_upload_mb": 0,
     }
     cfg.update(extra)
@@ -55,7 +55,7 @@ def ctx(tmp_path, monkeypatch):
     _write_config(cfg, depot)
     monkeypatch.setenv("ARTIFACT_DEPOT_CONFIG", str(cfg))
     monkeypatch.setenv("ARTIFACT_DEPOT_ENV", str(tmp_path / ".env.not-exist"))
-    monkeypatch.delenv("ARTIFACT_DEPOT_ACCESS_TOKEN", raising=False)
+    monkeypatch.setenv("ARTIFACT_DEPOT_ACCESS_TOKEN", ADMIN)
     c, config = _make_client(cfg, tmp_path)
     with c:
         yield c, cfg, depot, config
@@ -92,34 +92,27 @@ def _download_metric() -> float:
 
 
 # --------------------------------------------------------------------------
-# 1. access_token 默认 admin
+# 1. 管理员令牌来源
 # --------------------------------------------------------------------------
 
-def test_default_access_token_is_admin(tmp_path, monkeypatch):
-    """不写 access_token 时，内置默认（以及 config.json 默认）都是 admin。"""
-    from artifactdepot.config import DEFAULT
-    assert DEFAULT["access_token"] == "admin"
-
+def test_json_and_default_values_do_not_provide_an_admin_token(tmp_path, monkeypatch):
     depot = tmp_path / "depot"
     depot.mkdir()
     cfg = tmp_path / "cfg.json"
-    cfg.write_text(json.dumps({"depot_dir": str(depot), "meta_dir": ""}),
+    cfg.write_text(json.dumps({"depot_dir": str(depot), "meta_dir": "", "access_token": ADMIN}),
                    encoding="utf-8")
     monkeypatch.setenv("ARTIFACT_DEPOT_CONFIG", str(cfg))
     monkeypatch.setenv("ARTIFACT_DEPOT_ENV", str(tmp_path / ".env.not-exist"))
     monkeypatch.delenv("ARTIFACT_DEPOT_ACCESS_TOKEN", raising=False)
     c, config = _make_client(cfg, tmp_path)
     with c:
-        assert config.load_config()["access_token"] == "admin"
-        # admin 可直接作为管理员共享令牌使用
-        assert c.get("/api/tokens", params={"token": "admin"}).status_code == 200
-        # 错误令牌仍被拒绝
-        assert c.get("/api/tokens", params={"token": "not-admin"}).status_code == 401
+        assert config.load_config()["access_token"] == ""
+        assert c.get("/api/tokens", params={"token": "admin"}).status_code == 401
+        assert c.get("/api/tokens", params={"token": ADMIN}).status_code == 401
     config._CONFIG = None
 
 
-def test_env_token_overrides_default(ctx, monkeypatch):
-    """真实环境变量优先级最高，仍可覆盖默认 admin。"""
+def test_env_token_updates_admin_authentication(ctx, monkeypatch):
     c, _, _, config = ctx
     monkeypatch.setenv("ARTIFACT_DEPOT_ACCESS_TOKEN", "strong-token-0123456789")
     config._CONFIG = None
