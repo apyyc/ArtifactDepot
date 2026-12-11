@@ -3,7 +3,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
-import { mount } from '@vue/test-utils'
+import { flushPromises, mount } from '@vue/test-utils'
 
 import UploadCard from '../../src/components/browse/UploadCard.vue'
 import { browseState } from '../../src/stores/browse'
@@ -35,6 +35,42 @@ afterEach(() => {
 })
 
 describe('UploadCard', () => {
+  it('finds a remote upload after an empty result and refreshes when the page becomes visible', async () => {
+    vi.useFakeTimers()
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
+    setToken('admin')
+    const wrapper = mount(UploadCard)
+
+    try {
+      await vi.advanceTimersByTimeAsync(500)
+      await flushPromises()
+      expect(wrapper.text()).toContain('暂无未完成上传')
+
+      fetch.mockResolvedValueOnce(jsonResponse({ items: [{
+        upload_id: 'remote-1', name: 'remote.zip', bucket: 'demo', key: 'remote.zip',
+        received_bytes: 5, size: 10, percent: 50, idle_seconds: 1,
+      }] }))
+      await vi.advanceTimersByTimeAsync(8000)
+      expect(wrapper.text()).toContain('remote.zip')
+      expect(wrapper.get('progress').element.value).toBe(50)
+
+      visibility.mockReturnValue('hidden')
+      const calls = fetch.mock.calls.length
+      await vi.advanceTimersByTimeAsync(8000)
+      expect(fetch).toHaveBeenCalledTimes(calls)
+
+      visibility.mockReturnValue('visible')
+      document.dispatchEvent(new Event('visibilitychange'))
+      await flushPromises()
+      expect(wrapper.text()).toContain('暂无未完成上传')
+      expect(wrapper.text()).not.toContain('remote.zip')
+    } finally {
+      wrapper.unmount()
+      visibility.mockRestore()
+      vi.useRealTimers()
+    }
+  })
+
   it('keeps file selection and upload disabled without a token', async () => {
     const wrapper = mount(UploadCard)
     await nextTick()

@@ -1,7 +1,7 @@
 // Copyright 2026 apyyc
 // SPDX-License-Identifier: Apache-2.0
 
-import { reactive, ref } from 'vue'
+import { reactive, ref, watch } from 'vue'
 
 import { checkToken, request } from '../api/client'
 import { confirmDialog } from '../composables/useConfirm'
@@ -16,10 +16,9 @@ export const uploadSource = ref('')
 export const uploadNote = ref('')
 export const fileConcurrency = ref(settings.upload.file_concurrency || 3)
 export const pendingUploads = reactive([])
+export const pendingStatus = ref('idle')
 
 let upSeq = 0
-let pendingTimer = null
-let pendingPollTimer = null
 let pendingSeq = 0
 
 const PENDING_ACTIVE_SECONDS = 15
@@ -592,48 +591,30 @@ export function pendingActivity(item) {
   return { active: idle <= PENDING_ACTIVE_SECONDS, idle, known: true }
 }
 
-export function startPendingPoll() {
-  if (pendingPollTimer) return
-  if (!currentToken() || document.visibilityState === 'hidden') return
-  pendingPollTimer = setInterval(() => {
-    if (document.visibilityState === 'hidden') return
-    if (!currentToken()) {
-      stopPendingPoll()
-      return
-    }
-    refreshPendingUploads()
-  }, 8000)
-}
-
-export function stopPendingPoll() {
-  if (!pendingPollTimer) return
-  clearInterval(pendingPollTimer)
-  pendingPollTimer = null
-}
-
-export function schedulePendingRefresh() {
-  if (pendingTimer) clearTimeout(pendingTimer)
-  pendingTimer = setTimeout(() => {
-    pendingTimer = null
-    refreshPendingUploads()
-  }, 500)
-}
+watch(currentToken, () => {
+  pendingSeq += 1
+  pendingUploads.splice(0, pendingUploads.length)
+  pendingStatus.value = 'idle'
+}, { flush: 'sync' })
 
 export async function refreshPendingUploads() {
   const token = currentToken()
+  if (!token) return
   const sequence = ++pendingSeq
-  if (!token) {
-    pendingUploads.splice(0, pendingUploads.length)
-    return
-  }
   try {
-    const body = await request('/api/objects/uploads', { token })
+    const body = await request('/api/objects/uploads', { token, timeoutMs: 6000 })
     if (sequence !== pendingSeq || token !== currentToken()) return
     const items = (body && body.data && body.data.items) || []
     pendingUploads.splice(0, pendingUploads.length, ...items)
-  } catch {
+    pendingStatus.value = 'ready'
+  } catch (error) {
     if (sequence !== pendingSeq || token !== currentToken()) return
-    pendingUploads.splice(0, pendingUploads.length)
+    if (error.status === 401 || error.status === 403) {
+      pendingUploads.splice(0, pendingUploads.length)
+      pendingStatus.value = 'unavailable'
+    } else {
+      pendingStatus.value = 'error'
+    }
   }
 }
 
@@ -694,7 +675,7 @@ export async function cancelPendingUpload(uploadId) {
   const item = pendingUploads.find((entry) => entry && entry.upload_id === uploadId)
   const name = (item && (item.name || item.key)) || uploadId
   const ok = await confirmDialog('取消后服务端已上传的分片会被删除，且无法恢复。确定取消「' + name + '」？')
-  if (!ok) return false
+  if (!ok || token !== currentToken()) return false
   try {
     const form = new FormData()
     form.append('upload_id', uploadId)
@@ -705,6 +686,7 @@ export async function cancelPendingUpload(uploadId) {
   }
   upResumeDropByUploadId(uploadId)
   removePending(uploadId)
+  refreshPendingUploads()
   toast('已取消未完成上传：' + name)
   return true
 }

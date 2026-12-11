@@ -42,12 +42,13 @@
     <details class="upload-help muted">
       <summary>上传、续传与下载说明</summary>
       <p>大文件自动分片。暂停在当前分片完成后生效，继续上传时只补缺失的分片。</p>
-      <p>用同一浏览器和令牌重新打开页面后，可在「已中断」任务中选择同一文件续传，也可取消上传并清理服务端分片。</p>
+      <p>页面刷新后，可在未完成的任务中重新选择同一文件续传。取消上传会删除服务端已收到的分片。</p>
       <p>大文件下载自动分块，可从进度弹窗取消。支持「另存为」的浏览器会边下边写盘，其余浏览器会在内存组装后保存。</p>
     </details>
 
     <UploadQueue />
-    <PendingUploads :items="visiblePending" @resume="onResumeRequest" @cancel="onCancelRequest" />
+    <PendingUploads v-if="hasToken" :items="visiblePending" :status="pendingStatus"
+      @resume="onResumeRequest" @cancel="onCancelRequest" />
   </div>
 </template>
 
@@ -57,18 +58,17 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { confirmDialog } from '../../composables/useConfirm'
 import { toast } from '../../composables/useToast'
 import { browseState } from '../../stores/browse'
-import { currentToken, publicCatalog, settings, token } from '../../stores/session'
+import { currentToken, publicCatalog, settings } from '../../stores/session'
+import { activeTab } from '../../stores/ui'
 import {
   cancelPendingUpload,
   enqueueFiles,
   fileConcurrency,
   pendingActivity,
+  pendingStatus,
   pendingUploads,
   refreshPendingUploads,
   resumePendingWithFile,
-  schedulePendingRefresh,
-  startPendingPoll,
-  stopPendingPoll,
   upItems,
   uploadNote,
   uploadSource,
@@ -83,7 +83,7 @@ const resumeInput = ref(null)
 const resumePendingId = ref('')
 const resumePendingToken = ref('')
 
-const hasToken = computed(() => !!token.value.trim())
+const hasToken = computed(() => !!currentToken())
 
 const source = computed({
   get: () => uploadSource.value,
@@ -131,27 +131,30 @@ watch(() => {
   }
 }, { immediate: true })
 
-watch(token, () => {
-  schedulePendingRefresh()
-})
-
-watch([() => visiblePending.value.length, token], () => {
-  if (visiblePending.value.length && token.value.trim()) startPendingPoll()
-  else stopPendingPoll()
+watch([currentToken, activeTab], ([token, tab], _, onCleanup) => {
+  if (!token || tab !== 'browse') return
+  const initial = setTimeout(refreshVisiblePending, 500)
+  const poll = setInterval(() => {
+    if (pendingStatus.value !== 'unavailable') refreshVisiblePending()
+  }, 8000)
+  onCleanup(() => {
+    clearTimeout(initial)
+    clearInterval(poll)
+  })
 }, { immediate: true })
 
-function onVisibilityChange() {
-  if (document.visibilityState === 'visible' && currentToken()) refreshPendingUploads()
+function refreshVisiblePending() {
+  if (document.visibilityState === 'visible' && activeTab.value === 'browse' && currentToken()) {
+    refreshPendingUploads()
+  }
 }
 
 onMounted(() => {
-  refreshPendingUploads()
-  document.addEventListener('visibilitychange', onVisibilityChange)
+  document.addEventListener('visibilitychange', refreshVisiblePending)
 })
 
 onUnmounted(() => {
-  document.removeEventListener('visibilitychange', onVisibilityChange)
-  stopPendingPoll()
+  document.removeEventListener('visibilitychange', refreshVisiblePending)
 })
 
 function onFilesPicked(event) {
@@ -180,8 +183,8 @@ async function onResumeRequest(uploadId) {
   }
   const activity = pendingActivity(item)
   if (activity.active) {
-    const ok = await confirmDialog('该断点最近仍有分片写入（可能来自其它页面/设备）。继续上传会从断点补齐缺失分片，确定继续？')
-    if (!ok) return
+    const ok = await confirmDialog('这个任务可能仍在其他页面或设备上传。确定在本页继续上传？')
+    if (!ok || tokenValue !== currentToken()) return
   }
   resumePendingId.value = uploadId
   resumePendingToken.value = tokenValue

@@ -253,13 +253,13 @@ a {
 
 .up-pending-head {
   font-size: 13px;
-  font-weight: bold;
-  color: #606266;
-  margin-bottom: 2px;
+  margin: 0;
 }
 
 #upPendingWrap {
-  margin-top: 10px;
+  border-top: 1px solid #e6e9ef;
+  margin-top: 14px;
+  padding-top: 12px;
 }
 
 .card-title {
@@ -268,16 +268,58 @@ a {
 }
 
 .up-pending-tip {
-  margin: 2px 0 6px;
+  margin: 6px 0 0;
   line-height: 1.5;
 }
 
+.up-item.pending {
+  display: grid;
+  grid-template-areas: "title actions" "meter meter" "path path";
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 7px 12px;
+  padding: 10px 12px;
+  margin-top: 8px;
+  background: #f7f9fc;
+  border: 1px solid #e6e9ef;
+  border-radius: 6px;
+}
+
+.pending-title,
+.pending-meter,
+.pending-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.pending-title {
+  grid-area: title;
+}
+
+.pending-meter {
+  grid-area: meter;
+}
+
+.pending-actions {
+  grid-area: actions;
+  justify-self: end;
+}
+
 .up-item.pending .nm {
-  flex: 0 0 150px;
+  flex: 0 1 auto;
+  min-width: 0;
+  font-weight: 600;
+}
+
+.up-item.pending progress {
+  min-width: 0;
+  height: 10px;
+  accent-color: #667085;
 }
 
 .up-item.pending .st {
-  flex: 0 0 190px;
+  flex: 0 0 auto;
+  color: #485367;
 }
 
 .up-item.pending .pending-state {
@@ -285,25 +327,14 @@ a {
   padding: 1px 8px;
   border-radius: 9px;
   font-size: 12px;
-  line-height: 18px;
   white-space: nowrap;
+  color: #485367;
+  background: #e9edf4;
 }
 
 .up-item.pending.live .pending-state {
-  color: #409eff;
-  background: #ecf5ff;
-  border: 1px solid #b3d8ff;
-}
-
-.up-item.pending.stalled .pending-state {
-  color: #b88230;
-  background: #fdf6ec;
-  border: 1px solid #f3d19e;
-}
-
-.up-item.pending.stalled progress {
-  opacity: .7;
-  accent-color: #e6a23c;
+  color: #1a5695;
+  background: #e3efff;
 }
 
 .up-item.pending.live progress {
@@ -311,11 +342,12 @@ a {
 }
 
 .pending-sub {
+  grid-area: path;
   display: flex;
-  gap: 12px;
-  margin: 2px 0 8px 0;
+  flex-wrap: wrap;
+  gap: 2px 12px;
   font-size: 12px;
-  color: #909399;
+  color: #5e6879;
 }
 
 .pending-sub .pending-key {
@@ -328,6 +360,13 @@ a {
 
 .pending-sub .pending-ago {
   flex: 0 0 auto;
+}
+
+@media (max-width: 600px) {
+  .up-item.pending {
+    grid-template-areas: "title" "meter" "path" "actions";
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 #upTokenHint {

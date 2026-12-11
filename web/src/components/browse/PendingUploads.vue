@@ -2,43 +2,57 @@
      SPDX-License-Identifier: Apache-2.0 -->
 
 <template>
-  <div v-if="items.length" id="upPendingWrap">
-    <div class="up-pending-head">
-      未完成的上传（当前令牌）<span class="muted">（{{ items.length }} 个）</span>
-    </div>
-    <div class="muted up-pending-tip">
-      这些是服务端保留的断点会话：页面刷新或浏览器断开后本页不会再传输（因此没有「暂停上传」）。点「继续上传」重新选择同一文件只补缺失分片，或「取消上传」删除服务端分片。列表每 8 秒刷新，其它页面/设备继续传输时会显示「最近有分片写入」。
-    </div>
-    <div id="upPending">
-      <template v-for="item in items" :key="item.upload_id">
-        <div class="up-item pending" :class="rowClass(item)">
+  <section id="upPendingWrap" aria-labelledby="upPendingTitle">
+    <h4 id="upPendingTitle" class="up-pending-head">
+      未完成的上传（当前令牌）<span v-if="items.length" class="muted"> · {{ items.length }} 个</span>
+    </h4>
+    <p v-if="summary" class="muted up-pending-tip" role="status">{{ summary }}</p>
+    <div v-if="items.length" id="upPending">
+      <div v-for="item in items" :key="item.upload_id" class="up-item pending"
+        :class="{ live: pendingActivity(item).active && item.received_bytes > 0 }">
+        <div class="pending-title">
           <span class="nm" :title="pathOf(item)">{{ item.name || item.key }}</span>
-          <progress :value="percentOf(item)" max="100"></progress>
-          <span class="st">{{ labelOf(item) }}</span>
           <span class="pending-state">{{ stateTextOf(item) }}</span>
-          <button class="ghost up-act" type="button" @click="$emit('resume', item.upload_id)">继续上传</button>
-          <button class="ghost up-act" type="button" @click="$emit('cancel', item.upload_id)">取消上传</button>
+        </div>
+        <div class="pending-meter">
+          <progress :value="percentOf(item)" max="100" :aria-label="'上传进度：' + (item.name || item.key)"></progress>
+          <span class="st">{{ labelOf(item) }}</span>
         </div>
         <div class="pending-sub">
           <span class="pending-key" :title="pathOf(item)">保存位置：{{ pathOf(item) }}</span>
           <span class="pending-ago">最后活动：{{ agoOf(item) }}</span>
         </div>
-      </template>
+        <div class="pending-actions">
+          <button class="ghost up-act" type="button" @click="$emit('resume', item.upload_id)">继续上传</button>
+          <button class="ghost up-act" type="button" @click="$emit('cancel', item.upload_id)">取消上传</button>
+        </div>
+      </div>
     </div>
-  </div>
+  </section>
 </template>
 
 <script setup>
+import { computed } from 'vue'
+
 import { pendingActivity } from '../../stores/upload'
 import { fmtAgo, fmtSize } from '../../utils/format'
 
 defineOptions({ name: 'PendingUploads' })
 
-defineProps({
+const props = defineProps({
   items: { type: Array, default: () => [] },
+  status: { type: String, default: 'ready' },
 })
 
 defineEmits(['resume', 'cancel'])
+
+const summary = computed(() => {
+  if (props.status === 'idle') return '正在查询上传进度…'
+  if (props.status === 'unavailable') return '当前令牌无法查看上传进度。'
+  if (props.status === 'error') return '上传进度刷新失败，稍后自动重试。'
+  if (!props.items.length) return '暂无未完成上传。有新分片任务时会自动显示。'
+  return ''
+})
 
 function percentOf(item) {
   return Math.max(0, Math.min(100, Number(item.percent) || 0))
@@ -53,15 +67,11 @@ function labelOf(item) {
     '（' + percentOf(item) + '%）'
 }
 
-function rowClass(item) {
-  const activity = pendingActivity(item)
-  return activity.active ? 'live' : 'stalled'
-}
-
 function stateTextOf(item) {
   const activity = pendingActivity(item)
   if (!activity.known) return '状态未知'
-  return activity.active ? '最近有分片写入' : '已中断（未在传输）'
+  if (!activity.active) return '暂未收到新分片'
+  return item.received_bytes > 0 ? '最近收到分片' : '等待首个分片'
 }
 
 function agoOf(item) {

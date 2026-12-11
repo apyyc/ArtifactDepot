@@ -36,15 +36,15 @@ describe('PendingUploads', () => {
     const wrapper = mount(PendingUploads, { props: { items } })
 
     expect(wrapper.text()).toContain('未完成的上传（当前令牌）')
-    expect(wrapper.text()).toContain('（2 个）')
-    expect(wrapper.text()).toContain('最近有分片写入')
-    expect(wrapper.text()).toContain('已中断（未在传输）')
+    expect(wrapper.text()).toContain('2 个')
+    expect(wrapper.text()).toContain('最近收到分片')
+    expect(wrapper.text()).toContain('暂未收到新分片')
     expect(wrapper.text()).toContain('保存位置：demo / dir/a.bin')
     expect(wrapper.text()).toContain('已传 512 B / 1.0 KB（50%）')
 
     const rows = wrapper.findAll('.up-item.pending')
     expect(rows[0].classes()).toContain('live')
-    expect(rows[1].classes()).toContain('stalled')
+    expect(rows[1].classes()).not.toContain('live')
 
     await rows[0].findAll('button')[0].trigger('click')
     await rows[0].findAll('button')[1].trigger('click')
