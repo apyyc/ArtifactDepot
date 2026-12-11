@@ -5,10 +5,12 @@
   <div id="sec-tokens">
     <div class="card">
       <h3 class="card-title">Token 注册表</h3>
-      <div class="row">
-        <label>管理员令牌:</label>
-        <TokenField id="admToken" placeholder="共享管理员令牌" style="width:220px;" />
-        <button type="button" @click="loadTokens">查询</button>
+      <div class="row tk-registry-toolbar">
+        <label for="admToken">访问令牌</label>
+        <TokenField id="admToken" type="password" placeholder="输入有 Token 管理权限的令牌" />
+        <button type="button" :disabled="tokensState.loading" @click="loadTokens">
+          {{ tokensState.loading ? '查询中…' : '查询' }}
+        </button>
         <button class="ghost" type="button" @click="reloadConfig">重新加载配置</button>
         <label style="margin-left:8px;">
           <input v-model="tokensState.reveal" type="checkbox" @change="loadTokens" /> 显示明文
@@ -16,77 +18,77 @@
         <span class="muted" id="cfgReloadInfo">{{ tokensState.reloadInfo }}</span>
       </div>
 
-      <table>
-        <thead>
-          <tr>
-            <th>用户</th>
-            <th>Token</th>
-            <th>角色</th>
-            <th>权限点数</th>
-            <th>资源范围</th>
-            <th>过期</th>
-            <th>状态</th>
-            <th>操作</th>
-          </tr>
-        </thead>
-        <tbody id="tokensBody">
-          <tr v-if="!tokensState.tokens.length">
-            <td colspan="8" class="muted">（暂无登记）</td>
-          </tr>
-          <template v-for="record in tokensState.tokens" :key="record.token">
+      <div class="tk-registry-table" role="region" aria-label="Token 注册表" tabindex="0">
+        <table>
+          <thead>
             <tr>
-              <td>{{ record.user }}</td>
-              <td class="mono">{{ record.token }}</td>
-              <td>{{ record.role || '' }}</td>
-              <td>
-                <button
-                  class="tk-scope-toggle"
-                  type="button"
-                  :aria-expanded="isExpanded(record.token) ? 'true' : 'false'"
-                  @click="toggleTokenScopes(record.token)"
-                >{{ tokenCount(record) }} 项 {{ isExpanded(record.token) ? '▴' : '▾' }}</button>
-              </td>
-              <td class="muted">{{ tokenScopeRange(record) }}</td>
-              <td>{{ record.expires_at || '永久' }}</td>
-              <td><span :style="tokenStatus(record).style">{{ tokenStatus(record).text }}</span></td>
-              <td>
-                <button class="danger" type="button" @click="removeToken(record)">移除</button>
-              </td>
+              <th>用户</th>
+              <th>Token</th>
+              <th>角色</th>
+              <th>权限点数</th>
+              <th>资源范围</th>
+              <th>过期</th>
+              <th>状态</th>
+              <th>操作</th>
             </tr>
-            <tr v-if="isExpanded(record.token)" class="tk-detail-row">
-              <td colspan="8" class="tk-detail-cell">
-                <div class="tk-detail">
-                  <div class="tk-detail-title">权限点（{{ tokenCount(record) }}）</div>
-                  <div v-if="!tokenGroups(record).length" class="tk-detail-empty">（无权限点）</div>
-                  <div v-for="group in tokenGroups(record)" :key="group.name" class="tk-scope-group">
-                    <span class="tk-scope-group-name">{{ group.name }}</span>
-                    <span class="tk-scope-chips">
-                      <span
-                        v-for="key in group.keys"
-                        :key="key"
-                        class="tk-scope-chip"
-                        :title="key"
-                      >{{ tokenScopeLabel(key) }}</span>
-                    </span>
-                  </div>
-                  <div v-if="(record.description || '').trim()" class="tk-detail-line">
-                    <span class="tk-detail-label">说明：</span>
-                    <span class="tk-detail-text">{{ record.description }}</span>
-                  </div>
-                  <div class="tk-detail-line">
-                    <span class="tk-detail-label">生效范围：</span>
-                    <span class="tk-detail-text">{{ tokenScopeRange(record) }}</span>
-                  </div>
-                </div>
-              </td>
+          </thead>
+          <tbody id="tokensBody">
+            <tr v-if="!tokensState.tokens.length">
+              <td colspan="8" class="muted">（暂无登记）</td>
             </tr>
-          </template>
-        </tbody>
-      </table>
-
-      <div class="muted" style="margin-top:4px;">
-        点击「权限点数」列的「N 项」可展开/收起该 token 的权限明细：按权限分组的中文名（原始权限点 key 悬停可见）、说明与生效范围。「资源范围」显示「未限制（全部 bucket）」表示该 token 未受限、可访问任意 bucket。「显示明文」需管理员令牌；未显示明文时只保留 token 前 2 位与后 4 位。
+            <template v-for="record in tokensState.tokens" :key="record.token">
+              <tr>
+                <td>{{ record.user }}</td>
+                <td class="mono">{{ record.token }}</td>
+                <td>{{ record.role || '' }}</td>
+                <td>
+                  <button
+                    class="tk-scope-toggle"
+                    type="button"
+                    :aria-expanded="isExpanded(record.token) ? 'true' : 'false'"
+                    @click="toggleTokenScopes(record.token)"
+                  >{{ tokenCount(record) }} 项 {{ isExpanded(record.token) ? '▴' : '▾' }}</button>
+                </td>
+                <td class="muted">{{ tokenScopeRange(record) }}</td>
+                <td>{{ record.expires_at || '永久' }}</td>
+                <td><span :style="tokenStatus(record).style">{{ tokenStatus(record).text }}</span></td>
+                <td>
+                  <span v-if="record.is_env_admin" class="muted tk-env-admin">环境配置</span>
+                  <button v-else class="danger" type="button" @click="removeToken(record)">移除</button>
+                </td>
+              </tr>
+              <tr v-if="isExpanded(record.token)" class="tk-detail-row">
+                <td colspan="8" class="tk-detail-cell">
+                  <div class="tk-detail">
+                    <div class="tk-detail-title">权限点（{{ tokenCount(record) }}）</div>
+                    <div v-if="!tokenGroups(record).length" class="tk-detail-empty">（无权限点）</div>
+                    <div v-for="group in tokenGroups(record)" :key="group.name" class="tk-scope-group">
+                      <span class="tk-scope-group-name">{{ group.name }}</span>
+                      <span class="tk-scope-chips">
+                        <span
+                          v-for="key in group.keys"
+                          :key="key"
+                          class="tk-scope-chip"
+                          :title="key"
+                        >{{ tokenScopeLabel(key) }}</span>
+                      </span>
+                    </div>
+                    <div v-if="(record.description || '').trim()" class="tk-detail-line">
+                      <span class="tk-detail-label">说明：</span>
+                      <span class="tk-detail-text">{{ record.description }}</span>
+                    </div>
+                    <div class="tk-detail-line">
+                      <span class="tk-detail-label">生效范围：</span>
+                      <span class="tk-detail-text">{{ tokenScopeRange(record) }}</span>
+                    </div>
+                  </div>
+                </td>
+              </tr>
+            </template>
+          </tbody>
+        </table>
       </div>
+      <p class="muted tk-registry-help">点击权限点数查看明细。只有环境配置的管理员可以查看令牌明文。</p>
     </div>
 
     <div class="card">
@@ -300,6 +302,27 @@ watch(activeTab, (tab) => {
 .card-title {
   margin: 0 0 8px;
   font-size: 13px;
+}
+
+.tk-registry-toolbar .token-input {
+  flex: 0 1 240px;
+  min-width: 0;
+}
+
+.tk-registry-table {
+  overflow-x: auto;
+}
+
+.tk-registry-table table {
+  min-width: 650px;
+}
+
+.tk-env-admin {
+  white-space: nowrap;
+}
+
+.tk-registry-help {
+  margin: 8px 0 0;
 }
 
 .tk-catalog-group {

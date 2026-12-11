@@ -13,7 +13,7 @@ from typing import List, Optional
 
 from artifactdepot import netutil, storage
 from artifactdepot.auth import (
-    Principal, ensure_can_grant, extract_token, optional_read_principal,
+    Principal, check_admin_token, ensure_can_grant, extract_token, optional_read_principal,
     read_requires_token, require_scope, resolve_principal,
     resource_allowed,
 )
@@ -24,7 +24,7 @@ from artifactdepot.config import (ConfigError, config_snapshot, get_config,
                                   update_config_file)
 from artifactdepot.observability import render_metrics
 from artifactdepot.permissions import (
-    DEFAULT_ROLE, PERMISSION_CATALOG, PUBLIC_CATALOG, ROLE_PRESETS,
+    ALL_SCOPES, DEFAULT_ROLE, PERMISSION_CATALOG, PUBLIC_CATALOG, ROLE_PRESETS,
 )
 
 router = APIRouter(tags=["System"])
@@ -238,11 +238,19 @@ async def list_tokens(request: Request,
                       actor: Principal = Depends(require_scope("token:read"))):
     """查看 token 注册表；非管理员默认脱敏，管理员可 reveal=true 看明文"""
     mapping = storage.load_tokens()
-    is_admin = actor.is_admin
+    admin_token = get_config().get("access_token", "")
+    plain = bool(reveal and actor.is_admin)
     data = {}
+    if admin_token:
+        mapping.pop(admin_token, None)
+        value = admin_token if plain else "********"
+        data[value] = {
+            "user": "admin", "role": "admin", "token": value, "is_env_admin": True,
+            "scopes": list(ALL_SCOPES), "allow_buckets": [], "allow_prefixes": {},
+            "enabled": True, "expired": False, "expires_at": "",
+            "description": "由环境配置管理",
+        }
     for tok, rec in mapping.items():
-        # 默认一律脱敏；仅管理员且 reveal=true 时回明文 key / 明文 token
-        plain = bool(reveal and is_admin)
         if plain:
             data[tok] = _record_public(tok, rec, True)
             continue
@@ -292,6 +300,8 @@ async def add_token_entry(body: TokenEntry, request: Request,
               and not (body.description or "").strip())
 
     existing_token = (body.token or "").strip()
+    if check_admin_token(existing_token):
+        raise HTTPException(403, detail="管理员令牌由环境配置管理")
     raw_existing = storage._read_tokens_raw() if existing_token else {}
     overwriting = bool(existing_token) and existing_token in raw_existing
 
@@ -368,6 +378,8 @@ class TokenUpdate(BaseModel):
 async def update_token_entry(value: str, body: TokenUpdate, request: Request,
                              actor: Principal = Depends(require_scope("token:write"))):
     """更新已有 token 的权限（不传则沿用原值）"""
+    if check_admin_token(value):
+        raise HTTPException(403, detail="管理员令牌由环境配置管理")
     with storage.state_lock():
         raw = storage._read_tokens_raw()
         if value not in raw:
@@ -450,6 +462,8 @@ async def del_token(value: str, request: Request,
 
     防提权：非共享 token 只能删除「授权不超出自己」的 token（否则 403）。
     """
+    if check_admin_token(value.strip()):
+        raise HTTPException(403, detail="管理员令牌由环境配置管理")
     if not actor.is_admin:
         # 用原始记录（而非 get_token_record）判断：目标即使已过期/禁用，
         # 也不能成为绕过范围限制的删除对象。

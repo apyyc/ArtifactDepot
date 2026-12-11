@@ -544,7 +544,7 @@ GET /api/tokens?reveal=true
 
 **鉴权**：`token:read`。
 
-响应 `data` 为对象：键为脱敏 token，值为记录：
+响应 `data` 为对象，包含所有登记记录（含禁用或过期）及已配置的环境管理员。键为显示用的 token，值为记录：
 
 ```json
 { "user": "alice", "role": "viewer", "scopes": [], "allow_buckets": [],
@@ -553,7 +553,7 @@ GET /api/tokens?reveal=true
   "token": "<脱敏值>" }
 ```
 
-脱敏规则：显示前 2 位 + `****` + 后 4 位；长度 ≤6 时仅前 2 位 + `****`。只有管理员共享 token 且 `reveal=true` 才返回明文；其他 token 始终脱敏。前 2+后 4 相同的不同 token 追加短哈希兜底。
+脱敏规则：显示前 2 位 + `****` + 后 4 位；长度 ≤6 时仅前 2 位 + `****`。只有管理员共享 token 且 `reveal=true` 才返回明文；其他 token 始终脱敏。前 2+后 4 相同的不同 token 追加短哈希兜底。环境管理员带 `is_env_admin: true`，默认显示 `********`，拥有全部权限。管理员凭据通过环境配置维护。
 
 ### 5.2 创建/更新 token
 

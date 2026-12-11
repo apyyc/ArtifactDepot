@@ -1510,7 +1510,9 @@ def add_token(token: str, user: str, role: str = "", scopes=None,
     min_len, max_len = int(settings["min_length"]), int(settings["max_length"])
     generated = False
     if not token:
-        token = secrets.token_urlsafe(max_len)[:max_len]
+        admin_token = get_config().get("access_token", "")
+        while not token or token == admin_token:
+            token = secrets.token_urlsafe(max_len)[:max_len]
         generated = True
     if not user:
         raise HTTPException(400, detail="user 不能为空")

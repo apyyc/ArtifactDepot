@@ -85,6 +85,7 @@ def test_tokens_masked_collision_does_not_overwrite(ctx):
     a = _token(c, user="dup1", token="ab1111xxxxyz")
     b = _token(c, user="dup2", token="ab2222xxxxyz")
     data = c.get("/api/tokens", params={"token": ADMIN}).json()["data"]
+    assert data.pop("********")["is_env_admin"] is True
     assert len(data) == 2 and len(set(data)) == 2
     assert a not in data and b not in data
     assert all(k.startswith("ab****xxyz") for k in data)

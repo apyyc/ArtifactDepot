@@ -162,8 +162,7 @@ def test_get_tokens_requires_token_read_scope(ctx):
                      allow_buckets=["demo"])
     r = c.get("/api/tokens", params={"token": reader})
     assert r.status_code == 200, r.text
-    # 业务结果：注册表条数 == 文件条数（共享 access_token 不写入 tokens.json）
-    assert len(r.json()["data"]) == len(_raw(depot))
+    assert len(r.json()["data"]) == len(_raw(depot)) + 1
 
 
 def test_get_tokens_masks_by_default_and_reveal_is_admin_only(ctx):
@@ -178,6 +177,9 @@ def test_get_tokens_masks_by_default_and_reveal_is_admin_only(ctx):
     assert r.status_code == 200
     assert tok not in r.text
     data = r.json()["data"]
+    admin = data.pop("********")
+    assert admin["is_env_admin"] is True and admin["token"] == "********"
+    assert ADMIN not in r.text
     assert len(data) == 1
     masked_key, rec = next(iter(data.items()))
     assert "****" in masked_key and "****" in rec["token"]
@@ -190,12 +192,15 @@ def test_get_tokens_masks_by_default_and_reveal_is_admin_only(ctx):
     assert tok in data
     assert data[tok]["token"] == tok
     assert data[tok]["user"] == "alice"
+    assert data[ADMIN]["is_env_admin"] is True
+    assert data[ADMIN]["token"] == ADMIN
 
     # 非共享 token（即使有 token:read）reveal=true 仍然是脱敏
     reader = _create(c, user="reader", role="custom", scopes=["token:read"])
     r = c.get("/api/tokens", params={"token": reader, "reveal": True})
     assert r.status_code == 200
     assert tok not in r.text, "非共享 token 不应拿到其他 token 明文"
+    assert ADMIN not in r.text
     assert reader not in r.text, "非共享 token 也不应拿到自己明文"
     for key, rec in r.json()["data"].items():
         assert "****" in key and key == rec["token"]
@@ -223,6 +228,7 @@ def test_get_tokens_masked_keys_are_unique(ctx):
     a = _create(c, user="dup1", role="viewer", token="abcd1111wxyz")
     b = _create(c, user="dup2", role="viewer", token="abcd2222wxyz")
     data = c.get("/api/tokens", params={"token": ADMIN}).json()["data"]
+    data.pop("********")
     assert len(data) == 2
     assert len(set(data)) == 2
     assert all(k.startswith("ab****wxyz") and "****" in k for k in data)
@@ -232,16 +238,37 @@ def test_get_tokens_masked_keys_are_unique(ctx):
 
 
 def test_get_tokens_expired_flag_and_empty_registry(ctx):
-    """D/E：空注册表返回 {}；过期记录 expired=true（并且不写文件）。"""
+    """环境管理员和过期记录都可见，读取不创建注册表文件。"""
     c, _, depot, _ = ctx
     r = c.get("/api/tokens", params={"token": ADMIN})
-    assert r.status_code == 200 and r.json()["data"] == {}
+    assert r.status_code == 200
+    data = r.json()["data"]
+    assert list(data) == ["********"]
+    from artifactdepot.permissions import ALL_SCOPES
+    assert data["********"]["role"] == "admin"
+    assert data["********"]["scopes"] == ALL_SCOPES
+    assert data["********"]["expires_at"] == ""
+    assert data["********"]["expired"] is False
     assert not (depot / "tokens.json").exists(), "只读接口不应创建 tokens.json"
 
     exp = _create(c, user="exp", role="viewer", expires_at="2000-01-01")
     data = c.get("/api/tokens", params={"token": ADMIN, "reveal": True}).json()["data"]
     assert data[exp]["expired"] is True
     assert _raw(depot)[exp]["expires_at"] == "2000-01-01"
+
+
+def test_env_admin_row_matches_auth_and_is_read_only(ctx):
+    c, _, depot, _ = ctx
+    path = depot / "tokens.json"
+    path.write_text(json.dumps({ADMIN: "legacy-duplicate"}), encoding="utf-8")
+    before = path.read_bytes()
+    assert _check(c, ADMIN).json()["data"]["is_admin"] is True
+    rows = c.get("/api/tokens", params={"token": ADMIN, "reveal": True}).json()["data"]
+    assert list(rows) == [ADMIN] and rows[ADMIN]["is_env_admin"]
+    assert _post_token(c, user="replace", token=ADMIN).status_code == 403
+    assert _put(c, ADMIN, scopes=[]).status_code == 403
+    assert _delete(c, ADMIN).status_code == 403
+    assert path.read_bytes() == before
 
 
 def test_get_tokens_reads_legacy_v1_without_rewriting(ctx):
@@ -1093,6 +1120,7 @@ def test_registry_consistency_across_all_interfaces(ctx):
 
     # POST 后：GET 与文件一致；b 能用 demo 不能 secret
     listed = c.get("/api/tokens", params={"token": ADMIN, "reveal": True}).json()["data"]
+    assert listed.pop(ADMIN)["is_env_admin"] is True
     assert set(listed) == set(_raw(depot)) == {a, b}
     assert c.get("/api/objects/list",
                  params={"bucket": "demo", "token": b}).status_code == 200

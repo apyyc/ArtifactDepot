@@ -104,6 +104,21 @@ describe('TokensView', () => {
     expect(wrapper.find('#tkScopePreview').text()).toContain('前缀所属 bucket 不在白名单：proj')
   })
 
+  it('shows the env administrator as a read-only record', async () => {
+    tokensState.tokens = [{
+      user: 'admin', token: '********', role: 'admin', scopes: ['object:list'],
+      is_env_admin: true, enabled: true, expired: false,
+    }]
+    const wrapper = mount(TokensView)
+    const row = wrapper.get('#tokensBody tr')
+    expect(row.text()).toContain('********')
+    expect(row.text()).toContain('环境配置')
+    expect(row.text()).toContain('永久')
+    expect(row.text()).not.toContain('移除')
+    expect(wrapper.get('#admToken').attributes('type')).toBe('password')
+    wrapper.unmount()
+  })
+
   it('renders token rows and expands scope details', async () => {
     tokensState.tokens = [{
       user: 'admin',

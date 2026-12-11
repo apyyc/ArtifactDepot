@@ -1,7 +1,7 @@
 // Copyright 2026 apyyc
 // SPDX-License-Identifier: Apache-2.0
 
-import { reactive } from 'vue'
+import { reactive, watch } from 'vue'
 
 import { request } from '../api/client'
 import { confirmDialog } from '../composables/useConfirm'
@@ -35,6 +35,16 @@ export const tokensState = reactive({
   reloadInfo: '',
   catalogError: '',
 })
+
+let registryRequest = null
+
+watch(currentToken, () => {
+  registryRequest = null
+  tokensState.loading = false
+  tokensState.reveal = false
+  tokensState.tokens = []
+  tokensState.expanded = []
+}, { flush: 'sync' })
 
 export function isExpanded(tokenKey) {
   return tokensState.expanded.includes(tokenKey)
@@ -171,21 +181,25 @@ export async function loadCatalogIfNeeded() {
 export async function loadTokens() {
   const token = currentToken()
   if (!token) {
-    toast('请输入管理员令牌', false)
+    toast('请先填写访问令牌', false)
     return
   }
+  const pending = registryRequest = {}
   tokensState.loading = true
   try {
     const query = tokensState.reveal ? '?reveal=true' : ''
+    if (!tokensState.reveal) tokensState.tokens = []
     const body = await request('/api/tokens' + query, { token })
+    if (registryRequest !== pending) return
     const mapping = (body && body.data) || {}
     const rows = Object.values(mapping)
-    rows.sort((a, b) => String(a.user).localeCompare(String(b.user)))
+    rows.sort((a, b) => Number(!!b.is_env_admin) - Number(!!a.is_env_admin)
+      || String(a.user).localeCompare(String(b.user)))
     tokensState.tokens = rows
   } catch (error) {
-    toast(error.message || String(error), false)
+    if (registryRequest === pending) toast(error.message || String(error), false)
   } finally {
-    tokensState.loading = false
+    if (registryRequest === pending) tokensState.loading = false
   }
 }
 
