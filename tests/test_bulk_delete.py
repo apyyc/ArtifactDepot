@@ -131,6 +131,28 @@ def _mkdir(c, bucket: str, key: str) -> None:
     assert r.status_code == 200, r.text
 
 
+def test_delete_selected_literal_key_and_empty_directories(ctx):
+    c, depot, _ = ctx
+    _mkbucket(c, "demo")
+    _up(c, "demo", "literal name.txt")
+    _up(c, "demo", "nonempty/file.txt")
+    _mkdir(c, "demo", "empty")
+    directory = depot / "demo"
+    (directory / "literal%20name.txt").write_bytes(b"literal")
+    (directory / "alias.txt").symlink_to("literal name.txt")
+    params = {"bucket": "demo", "token": ADMIN, "literal_key": "true"}
+
+    for key in ("literal%20name.txt", "empty/"):
+        assert c.delete("/api/objects", params={**params, "key": key}).status_code == 200
+    for key in ("nonempty/", "alias.txt"):
+        assert c.delete("/api/objects", params={**params, "key": key}).status_code == 400
+    assert not (directory / "literal%20name.txt").exists()
+    assert not (directory / "empty").exists()
+    assert (directory / "literal name.txt").is_file()
+    assert (directory / "nonempty" / "file.txt").is_file()
+    assert (directory / "alias.txt").is_symlink()
+
+
 def _token(c, user: str, scopes=None, buckets=None, prefixes=None, role: str = "custom") -> str:
     body = {"user": user, "role": role}
     if scopes is not None:

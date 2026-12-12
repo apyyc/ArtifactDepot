@@ -24,12 +24,14 @@
           <button
             class="danger"
             type="button"
+            :disabled="deleteSelectionBusy"
             title="仅删除当前目录下的直接文件；子目录及其内容保留"
             @click="openBulk('files')"
           >清空本目录文件</button>
           <button
             class="danger"
             type="button"
+            :disabled="deleteSelectionBusy"
             title="递归删除当前目录下的全部文件与子目录；当前目录本身保留"
             @click="openBulk('all')"
           >删除本目录全部内容</button>
@@ -38,8 +40,15 @@
 
       <div class="browse-actions selection-actions">
         <span aria-live="polite">已选 {{ selectedItems.length }} 项</span>
-        <button class="ghost" type="button" :disabled="!selectedItems.length" @click="onDownloadSelection">下载所选</button>
-        <button v-if="selectedItems.length" class="ghost" type="button" @click="selectedKeys.clear()">取消选择</button>
+        <button class="ghost" type="button" :disabled="!selectedItems.length || deleteSelectionBusy" @click="onDownloadSelection">下载所选</button>
+        <button class="danger" type="button" :disabled="!selectedItems.length || deleteSelectionBusy" @click="onDeleteSelection">删除所选</button>
+        <button v-if="selectedItems.length" class="ghost" type="button" :disabled="deleteSelectionBusy" @click="selectedKeys.clear()">取消选择</button>
+      </div>
+      <div v-if="deleteSelectionResult" class="selection-result" role="status">
+        <div>已删除 {{ deleteSelectionResult.deleted }} 项，失败 {{ deleteSelectionResult.failures.length }} 项。</div>
+        <ul v-if="deleteSelectionResult.failures.length">
+          <li v-for="{ key, message } in deleteSelectionResult.failures" :key="key">{{ key }}：{{ message }}</li>
+        </ul>
       </div>
 
       <div class="browse-table">
@@ -50,6 +59,7 @@
           :truncated="browseState.truncated"
           :total="browseState.total"
           :selected-keys="selectedKeys"
+          :selection-disabled="deleteSelectionBusy"
           @select="selectItem"
           @select-all="selectAll"
           @up="goUp"
@@ -89,9 +99,14 @@ const bulkVisible = ref(false)
 const bulkMode = ref('files')
 const selectedKeys = reactive(new Set())
 const selectedItems = computed(() => browseState.items.filter((item) => selectedKeys.has(item.key)))
+const deleteSelectionBusy = ref(false)
+const deleteSelectionResult = ref(null)
+let selectionContext = 0
 
 watch([() => browseState.bucket, () => browseState.prefix, currentToken], () => {
+  selectionContext += 1
   selectedKeys.clear()
+  deleteSelectionResult.value = null
 }, { flush: 'sync' })
 
 watch(() => browseState.items, (items) => {
@@ -144,6 +159,7 @@ function onPresign(key, kind) {
 }
 
 async function onDelete(key, kind) {
+  if (deleteSelectionBusy.value) return
   const token = currentToken()
   if (!token) {
     toast('请先填写令牌（删除仅管理员令牌可用）', false)
@@ -160,6 +176,57 @@ async function onDelete(key, kind) {
     await refresh()
   } catch (error) {
     toast(error.message || String(error), false)
+  }
+}
+
+async function onDeleteSelection() {
+  const items = selectedItems.value
+  if (!items.length || deleteSelectionBusy.value) return
+  const token = currentToken()
+  if (!token) {
+    toast('请先填写令牌（删除需要 object:delete 权限）', false)
+    return
+  }
+
+  const bucket = browseState.bucket
+  const context = selectionContext
+  deleteSelectionBusy.value = true
+  try {
+    const confirmed = await confirmDialog(
+      `确定删除所选的 ${items.length} 项？删除不可恢复。\n仅空目录可删除，非空目录需先清空。`,
+    )
+    if (!confirmed || context !== selectionContext) return
+    deleteSelectionResult.value = null
+    const loadedCount = browseState.items.length
+    const failures = []
+    let deleted = 0
+    for (const { key } of items) {
+      if (context !== selectionContext) return
+      try {
+        await deleteObject(key, { bucket, token, literalKey: true })
+        deleted += 1
+      } catch (error) {
+        failures.push({ key, message: error.message || String(error) })
+      }
+    }
+    if (context !== selectionContext) return
+    if (deleted) {
+      await refresh()
+      while (context === selectionContext && browseState.truncated && browseState.items.length < loadedCount - deleted) {
+        const before = browseState.items.length
+        await loadMore()
+        if (browseState.items.length <= before) break
+      }
+    }
+    if (context !== selectionContext) return
+    const available = new Set(browseState.items.map((item) => item.key))
+    selectedKeys.clear()
+    for (const { key } of failures) {
+      if (available.has(key)) selectedKeys.add(key)
+    }
+    deleteSelectionResult.value = { deleted, failures }
+  } finally {
+    deleteSelectionBusy.value = false
   }
 }
 
@@ -205,6 +272,17 @@ watch(() => settings.ui.file_page_size, (size) => {
 .selection-actions button:disabled {
   opacity: 0.5;
   cursor: not-allowed;
+}
+
+.selection-result {
+  margin-bottom: 8px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.selection-result ul {
+  margin: 4px 0 0;
+  padding-left: 24px;
 }
 
 .browse-table :deep(.file-name-cell) {

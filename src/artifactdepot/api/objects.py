@@ -514,10 +514,11 @@ async def download_selection(request: Request, bucket: str = Form(...),
 
 @router.delete("")
 async def delete(bucket: str, key: str,
-                 request: Request, actor: Principal = Depends(require_scope("object:delete"))):
+                 request: Request, actor: Principal = Depends(require_scope("object:delete")),
+                 literal_key: bool = False):
     """删除对象或目录（DeleteObject）。需要 object:delete 权限"""
     ensure_scope(actor, "object:delete", bucket=bucket, key=key)
-    result = storage.delete_object(bucket, key)
+    result = storage.delete_object(bucket, key, literal_key=literal_key)
     storage.audit("delete", bucket, key, actor.actor, _client_ip(request), public_ip=_public_ip(request))
     DELETES.inc()
     return {"code": 0, "message": "success", "data": result}

@@ -59,7 +59,7 @@
           <div class="file-actions">
             <button type="button" @click="$emit('download', item.key, !!item.is_dir)">下载</button>
             <button type="button" @click="$emit('presign', item.key, item.is_dir ? 'dir' : 'file')">签名链接</button>
-            <button type="button" class="file-action-danger" @click="$emit('delete', item.key, item.is_dir ? 'dir' : 'file')">删除</button>
+            <button type="button" class="file-action-danger" :disabled="selectionDisabled" @click="$emit('delete', item.key, item.is_dir ? 'dir' : 'file')">删除</button>
           </div>
         </td>
       </tr>

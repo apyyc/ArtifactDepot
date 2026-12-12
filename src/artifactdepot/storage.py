@@ -493,15 +493,22 @@ def mkdir(bucket: str, key: str) -> dict:
     return {"bucket": bucket, "key": k + "/"}
 
 
-def delete_object(bucket: str, key: str) -> dict:
+def delete_object(bucket: str, key: str, *, literal_key: bool = False) -> dict:
     """删除对象或目录。
 
     安全策略：目录仅允许删除**空目录**（内部没有非隐藏的文件/子目录）；
     含内容的目录返回 400，需先清空（逐个删除文件/子目录）才能删除。
     隐藏占位文件（.keep 等）不算内容，删除空目录时一并移除。"""
     validate_bucket(bucket)
-    k = validate_key(key)
-    p = object_path(bucket, k)
+    k = validate_key(key, decode=not literal_key)
+    if literal_key:
+        if not k:
+            raise HTTPException(400, detail="key 不能为空")
+        p = bucket_dir(bucket) / k
+        if p.resolve() != p:
+            raise HTTPException(400, detail="所选条目不能是符号链接")
+    else:
+        p = object_path(bucket, k)
     if not p.exists():
         raise HTTPException(404, detail=f"对象不存在：{bucket}/{key}")
 

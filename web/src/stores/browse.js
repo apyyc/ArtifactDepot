@@ -146,9 +146,11 @@ export async function loadMore() {
   await loadPage()
 }
 
-export async function deleteObject(key) {
-  const token = currentToken()
+export async function deleteObject(key, {
+  bucket = browseState.bucket, token = currentToken(), literalKey = false,
+} = {}) {
   if (!token) throw new Error('请先填写令牌')
-  const query = new URLSearchParams({ bucket: browseState.bucket, key })
+  const query = new URLSearchParams({ bucket, key })
+  if (literalKey) query.set('literal_key', 'true')
   await request('/api/objects?' + query.toString(), { method: 'DELETE', token })
 }
