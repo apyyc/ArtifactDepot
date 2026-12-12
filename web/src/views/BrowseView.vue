@@ -36,6 +36,11 @@
         </div>
       </div>
 
+      <div class="browse-actions selection-actions">
+        <span aria-live="polite">已选 {{ selectedItems.length }} 项</span>
+        <button v-if="selectedItems.length" class="ghost" type="button" @click="selectedKeys.clear()">取消选择</button>
+      </div>
+
       <div class="browse-table">
         <FileTable
           :items="browseState.items"
@@ -43,6 +48,9 @@
           :can-go-up="canGoUp"
           :truncated="browseState.truncated"
           :total="browseState.total"
+          :selected-keys="selectedKeys"
+          @select="selectItem"
+          @select-all="selectAll"
           @up="goUp"
           @enter="enterDir"
           @download="onDownload"
@@ -59,7 +67,7 @@
 </template>
 
 <script setup>
-import { computed, ref, watch } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
 
 import { confirmDialog } from '../composables/useConfirm'
 import { toast } from '../composables/useToast'
@@ -78,6 +86,31 @@ defineOptions({ name: 'BrowseView' })
 const mkdirVisible = ref(false)
 const bulkVisible = ref(false)
 const bulkMode = ref('files')
+const selectedKeys = reactive(new Set())
+const selectedItems = computed(() => browseState.items.filter((item) => selectedKeys.has(item.key)))
+
+watch([() => browseState.bucket, () => browseState.prefix, currentToken], () => {
+  selectedKeys.clear()
+}, { flush: 'sync' })
+
+watch(() => browseState.items, (items) => {
+  const available = new Set(items.map((item) => item.key))
+  for (const key of selectedKeys) {
+    if (!available.has(key)) selectedKeys.delete(key)
+  }
+})
+
+function selectItem(key, checked) {
+  if (checked) selectedKeys.add(key)
+  else selectedKeys.delete(key)
+}
+
+function selectAll(checked) {
+  selectedKeys.clear()
+  if (checked) {
+    for (const item of browseState.items) selectedKeys.add(item.key)
+  }
+}
 
 watch(() => browseState.bucket, () => {
   mkdirVisible.value = false
@@ -157,7 +190,12 @@ watch(() => settings.ui.file_page_size, (size) => {
   overflow-x: auto;
 }
 
-.browse-table :deep(th:first-child) {
+.selection-actions {
+  margin-bottom: 8px;
+  font-size: 13px;
+}
+
+.browse-table :deep(.file-name-cell) {
   min-width: 8rem;
 }
 

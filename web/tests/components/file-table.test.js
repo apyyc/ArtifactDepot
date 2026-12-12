@@ -20,6 +20,23 @@ const items = [
 ]
 
 describe('FileTable', () => {
+  it('offers selection for files and directories and marks partial selection', async () => {
+    const wrapper = mount(FileTable, {
+      props: { items, prefix: 'root', truncated: true, selectedKeys: new Set(['dir/']) },
+    })
+    const [all, directory, file] = wrapper.findAll('input[type="checkbox"]')
+    expect(all.element.indeterminate).toBe(true)
+    expect(directory.element.checked).toBe(true)
+    expect(file.element.checked).toBe(false)
+    await file.setValue(true)
+    await all.setValue(true)
+    expect(wrapper.emitted('select')).toEqual([['a.txt', true]])
+    expect(wrapper.emitted('select-all')).toEqual([[true]])
+    await wrapper.setProps({ selectedKeys: new Set(items.map((item) => item.key)) })
+    expect(all.element.checked).toBe(true)
+    expect(all.element.indeterminate).toBe(false)
+  })
+
   it('renders directories, files and the load more row', () => {
     const wrapper = mount(FileTable, {
       props: { items, prefix: 'root', truncated: true, total: 5 },

@@ -5,7 +5,17 @@
   <table id="tbl">
     <thead>
       <tr>
-        <th>名称</th>
+        <th class="selection-cell">
+          <input
+            type="checkbox"
+            aria-label="全选已加载的条目"
+            :disabled="selectionDisabled || !items.length"
+            :checked="allSelected"
+            :indeterminate.prop="selectedCount > 0 && !allSelected"
+            @change="$emit('select-all', $event.target.checked)"
+          />
+        </th>
+        <th class="file-name-cell">名称</th>
         <th>大小</th>
         <th>时间</th>
         <th>来源</th>
@@ -15,12 +25,22 @@
     </thead>
     <tbody>
       <tr v-if="prefix && canGoUp">
+        <td></td>
         <td colspan="6">
           <a class="dir" href="#" @click.prevent="$emit('up')">.. 上一级</a>
         </td>
       </tr>
 
       <tr v-for="item in items" :key="item.key">
+        <td class="selection-cell">
+          <input
+            type="checkbox"
+            :aria-label="'选择 ' + item.name + (item.is_dir ? '/' : '')"
+            :disabled="selectionDisabled"
+            :checked="selectedKeys.has(item.key)"
+            @change="$emit('select', item.key, $event.target.checked)"
+          />
+        </td>
         <td>
           <a v-if="item.is_dir" class="dir" href="#" @click.prevent="$emit('enter', item.key)">{{ item.name }}/</a>
           <template v-else>{{ item.name }}</template>
@@ -45,7 +65,7 @@
       </tr>
 
       <tr v-if="truncated">
-        <td colspan="6" class="muted">
+        <td colspan="7" class="muted">
           已显示 {{ items.length }} / {{ total }} 项
           <a href="#" @click.prevent="$emit('load-more')">加载更多</a>
         </td>
@@ -55,22 +75,41 @@
 </template>
 
 <script setup>
+import { computed } from 'vue'
 import { fmtSize, fmtTime } from '../../utils/format'
 
 defineOptions({ name: 'FileTable' })
 
-defineProps({
+const props = defineProps({
   items: { type: Array, default: () => [] },
   prefix: { type: String, default: '' },
   canGoUp: { type: Boolean, default: true },
   truncated: { type: Boolean, default: false },
   total: { type: Number, default: 0 },
+  selectedKeys: { type: Set, default: () => new Set() },
+  selectionDisabled: { type: Boolean, default: false },
 })
 
-defineEmits(['up', 'enter', 'download', 'presign', 'delete', 'load-more'])
+const selectedCount = computed(() => props.items.filter((item) => props.selectedKeys.has(item.key)).length)
+const allSelected = computed(() => props.items.length > 0 && selectedCount.value === props.items.length)
+
+defineEmits(['up', 'enter', 'download', 'presign', 'delete', 'load-more', 'select', 'select-all'])
 </script>
 
 <style scoped>
+.selection-cell {
+  width: 1%;
+  text-align: center;
+}
+
+.selection-cell input {
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  margin: 0;
+  vertical-align: middle;
+}
+
 .file-actions {
   display: flex;
   flex-wrap: wrap;
@@ -108,8 +147,8 @@ defineEmits(['up', 'enter', 'download', 'presign', 'delete', 'load-more'])
     white-space: nowrap;
   }
 
-  td:nth-child(2),
-  td:nth-child(3) {
+  td:nth-child(3),
+  td:nth-child(4) {
     white-space: nowrap;
   }
 
