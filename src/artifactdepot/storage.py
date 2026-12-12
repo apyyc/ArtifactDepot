@@ -187,11 +187,11 @@ def validate_bucket(bucket: str) -> str:
     return bucket
 
 
-def validate_key(key: str) -> str:
+def validate_key(key: str, *, decode: bool = True) -> str:
     """校验并规范化对象 key（相对路径式），去掉首尾斜杠，拒绝穿越"""
     if key is None:
         return ""
-    k = unquote(key).strip("/")
+    k = (unquote(key) if decode else key).strip("/")
     if not k:
         return ""
     if "\\" in k:
@@ -724,7 +724,8 @@ MAX_BULK_DOWNLOAD_ITEMS = 100000
 
 
 def bulk_download_scan(bucket: str, prefix: str = "",
-                       max_items: int | None = None) -> dict:
+                       max_items: int | None = None, *,
+                       allow_empty: bool = False) -> dict:
     """只读扫描「一键下载」目标目录：返回可见文件/子目录清单与统计。
 
     供 API 层做「单文件直下 / ZIP」判定与 ZIP 打包，不修改任何数据：
@@ -797,7 +798,7 @@ def bulk_download_scan(bucket: str, prefix: str = "",
         entries.extend(level_files)
 
     _walk(base, "")
-    if counts["files"] == 0 and counts["dirs"] == 0:
+    if not allow_empty and counts["files"] == 0 and counts["dirs"] == 0:
         raise HTTPException(404, detail="目录为空，没有可下载的内容")
 
     single_file = None

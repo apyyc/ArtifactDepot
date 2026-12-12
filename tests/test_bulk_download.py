@@ -147,6 +147,55 @@ def _dl(c, bucket: str, prefix: str = "", token: str = ADMIN,
     return c.get(BULK, params=params, headers=headers or {})
 
 
+def test_download_selection_only_archives_checked_entries(ctx):
+    c, depot, _ = ctx
+    _mkbucket(c, "demo")
+    _up(c, "demo", "work/report.txt", b"REPORT")
+    _up(c, "demo", "work/nested/data.txt", b"DATA")
+    _up(c, "demo", "work/unchecked.txt", b"SKIP")
+    _mkdir(c, "demo", "work/empty")
+    (depot / "demo" / "work" / "字%20面.txt").write_bytes(b"LITERAL")
+    actor = _token(c, "selected", scopes=["object:download"],
+                   buckets=["demo"], prefixes={"demo": ["work/"]})
+
+    response = c.post("/api/objects/download-selection", data={
+        "bucket": "demo", "keys": ["work/report.txt", "work/nested/", "work/empty/",
+                                   "work/字%20面.txt", "work/report.txt"], "token": actor,
+    })
+    with _zip_of(response) as archive:
+        assert set(archive.namelist()) == {
+            "work/", "work/report.txt", "work/nested/", "work/nested/data.txt",
+            "work/empty/", "work/字%20面.txt",
+        }
+        assert archive.read("work/report.txt") == b"REPORT"
+        assert archive.read("work/nested/data.txt") == b"DATA"
+        assert archive.read("work/字%20面.txt") == b"LITERAL"
+    assert _audit(depot)[-1]["selection"] is True
+
+
+def test_download_selection_checks_each_key_and_archive_limit(ctx, monkeypatch):
+    from artifactdepot import storage
+
+    c, depot, _ = ctx
+    _mkbucket(c, "demo")
+    _up(c, "demo", "public/allowed.txt")
+    _up(c, "demo", "public/private.txt")
+    _up(c, "demo", "public/dir/nested.txt")
+    actor = _token(c, "one-file", scopes=["object:download"], buckets=["demo"],
+                   prefixes={"demo": ["public/allowed.txt"]})
+    path = "/api/objects/download-selection"
+    keys = ["public/allowed.txt", "public/private.txt"]
+    assert c.post(path, data={"bucket": "demo", "keys": keys}).status_code == 401
+    assert c.post(path, data={"bucket": "demo", "keys": keys, "token": actor}).status_code == 403
+    data = {"bucket": "demo", "token": ADMIN}
+    assert c.post(path, data={**data, "keys": ["public/allowed.txt", "public/dir/nested.txt"]}).status_code == 400
+    assert c.post(path, data={**data, "keys": ["public/missing.txt"]}).status_code == 404
+    (depot / "demo" / "public" / "link.txt").symlink_to("private.txt")
+    assert c.post(path, data={**data, "keys": ["public/link.txt"]}).status_code == 400
+    monkeypatch.setattr(storage, "MAX_BULK_DOWNLOAD_ITEMS", 2)
+    assert c.post(path, data={**data, "keys": ["public/allowed.txt", "public/dir/"]}).status_code == 400
+
+
 def _zip_of(resp) -> zipfile.ZipFile:
     assert resp.status_code == 200, resp.text
     assert resp.headers["content-type"].startswith("application/zip"), resp.headers

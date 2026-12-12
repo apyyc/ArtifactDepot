@@ -655,3 +655,33 @@ export function downloadDir(prefix) {
   }
   toast('开始下载' + (target ? '：' + target : '') + '；多文件或含子目录时自动打包 ZIP')
 }
+
+export function downloadSelection(keys) {
+  const token = currentToken()
+  if (!token) {
+    toast('请先填写令牌（下载需要 object:download 权限）', false)
+    return
+  }
+
+  // 浏览器直接保存流式 ZIP，避免在网页内缓存整个归档。
+  const form = document.createElement('form')
+  form.method = 'post'
+  form.action = '/api/objects/download-selection'
+  form.target = '_blank'
+  form.rel = 'noopener noreferrer'
+  form.hidden = true
+  const fields = [['bucket', browseState.bucket], ['token', token], ...keys.map((key) => ['keys', key])]
+  for (const [name, value] of fields) {
+    const input = document.createElement('input')
+    input.type = 'hidden'
+    input.name = name
+    input.value = value
+    form.appendChild(input)
+  }
+  document.body.appendChild(form)
+  try {
+    form.submit()
+  } finally {
+    form.remove()
+  }
+}

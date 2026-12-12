@@ -38,6 +38,7 @@
 
       <div class="browse-actions selection-actions">
         <span aria-live="polite">已选 {{ selectedItems.length }} 项</span>
+        <button class="ghost" type="button" :disabled="!selectedItems.length" @click="onDownloadSelection">下载所选</button>
         <button v-if="selectedItems.length" class="ghost" type="button" @click="selectedKeys.clear()">取消选择</button>
       </div>
 
@@ -72,7 +73,7 @@ import { computed, reactive, ref, watch } from 'vue'
 import { confirmDialog } from '../composables/useConfirm'
 import { toast } from '../composables/useToast'
 import { browseState, canGoUp, deleteObject, enterDir, goUp, loadMore, refresh } from '../stores/browse'
-import { downloadDir, downloadFile } from '../stores/download'
+import { downloadDir, downloadFile, downloadSelection } from '../stores/download'
 import { openPresign } from '../stores/presign'
 import { currentToken, settings } from '../stores/session'
 import BucketBar from '../components/browse/BucketBar.vue'
@@ -130,6 +131,12 @@ function openBulk(mode) {
 function onDownload(key, isDir) {
   if (isDir) downloadDir(key)
   else downloadFile(key)
+}
+
+function onDownloadSelection() {
+  const items = selectedItems.value
+  if (items.length === 1) onDownload(items[0].key, items[0].is_dir)
+  else if (items.length > 1) downloadSelection(items.map((item) => item.key))
 }
 
 function onPresign(key, kind) {
@@ -193,6 +200,11 @@ watch(() => settings.ui.file_page_size, (size) => {
 .selection-actions {
   margin-bottom: 8px;
   font-size: 13px;
+}
+
+.selection-actions button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 
 .browse-table :deep(.file-name-cell) {

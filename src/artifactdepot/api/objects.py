@@ -11,10 +11,11 @@
 import hashlib
 import mimetypes
 import secrets
+import stat
 import tempfile
 import time
 from pathlib import Path
-from urllib.parse import urlencode
+from urllib.parse import quote, urlencode
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, Response, UploadFile
 from fastapi.responses import FileResponse, StreamingResponse
@@ -23,7 +24,7 @@ from pydantic import BaseModel, field_validator
 from artifactdepot import netutil, packaging, storage, zipstream
 from artifactdepot.auth import (
     Principal, ensure_scope, extract_form_token, extract_token, optional_read_principal,
-    require_scope, resolve_principal, resource_allowed,
+    require_principal, require_scope, resolve_principal, resource_allowed,
 )
 from artifactdepot.observability import DELETES, DOWNLOADS, UPLOADS
 from artifactdepot.config import get_config, public_package_settings, public_upload_settings
@@ -423,11 +424,10 @@ async def download_bulk(request: Request, bucket: str, prefix: str = "",
     """
     ensure_scope(actor, "object:download", bucket=bucket, key=prefix)
     scan = storage.bulk_download_scan(bucket, prefix)
-    ip = _client_ip(request)
-    public_ip = _public_ip(request)
-
     single = scan["single_file"]
     if single is not None:
+        ip = _client_ip(request)
+        public_ip = _public_ip(request)
         key = scan["single_file_key"]
         p = single["path"]
         etag = storage.object_etag(bucket, key)
@@ -444,18 +444,72 @@ async def download_bulk(request: Request, bucket: str, prefix: str = "",
         return FileResponse(p, media_type=media, filename=_safe_header_filename(p.name),
                             headers={"ETag": etag} if etag else {})
 
-    # ZIP：审计在流结束（含客户端中断）时写，size 为实际发送字节数
+    return _download_zip(request, actor, bucket, scan["prefix"], scan["root_name"], scan["entries"])
+
+
+def _download_zip(request: Request, actor: Principal, bucket: str, prefix: str,
+                  root_name: str, entries: list, *, selection: bool = False) -> StreamingResponse:
+    ip = _client_ip(request)
+    public_ip = _public_ip(request)
+
     def _audit_zip(sent: int, files: int, dirs: int, aborted: bool) -> None:
-        storage.audit("download_bulk", bucket, scan["prefix"], actor.actor, ip,
-                      size=sent, public_ip=public_ip,
-                      extra={"mode": "zip", "files": files,
-                             "dirs": dirs, "aborted": aborted})
+        extra = {"mode": "zip", "files": files, "dirs": dirs, "aborted": aborted}
+        if selection:
+            extra["selection"] = True
+        storage.audit("download_bulk", bucket, prefix, actor.actor, ip,
+                      size=sent, public_ip=public_ip, extra=extra)
 
     DOWNLOADS.inc()
-    headers = {"Content-Disposition": zipstream.content_disposition(scan["root_name"])}
+    headers = {"Content-Disposition": zipstream.content_disposition(root_name)}
     return StreamingResponse(
-        zipstream.zip_stream(scan["entries"], scan["root_name"], _audit_zip),
+        zipstream.zip_stream(entries, root_name, _audit_zip),
         media_type="application/zip", headers=headers)
+
+
+@router.post("/download-selection", include_in_schema=False)
+async def download_selection(request: Request, bucket: str = Form(...),
+                             keys: list[str] = Form(..., min_length=1)):
+    """将同一目录下勾选的条目打成一个流式 ZIP。"""
+    actor = await require_principal(request, allow_form=True)
+    ensure_scope(actor, "object:download")
+    limit = storage.MAX_BULK_DOWNLOAD_ITEMS
+    if len(keys) > limit:
+        raise HTTPException(400, detail=f"所选条目超过 {limit} 项")
+    selected = list(dict.fromkeys(storage.validate_key(key, decode=False) for key in keys))
+    if "" in selected:
+        raise HTTPException(400, detail="所选条目路径不能为空")
+    prefix = selected[0].rpartition("/")[0]
+    for key in selected:
+        ensure_scope(actor, "object:download", bucket=bucket, key=key)
+        if key.rpartition("/")[0] != prefix:
+            raise HTTPException(400, detail="请选择同一目录下的条目")
+
+    base = storage.bucket_dir(bucket)
+    entries = []
+    for index, key in enumerate(selected):
+        path = base / key
+        try:
+            if path.resolve() != path:
+                raise HTTPException(400, detail=f"所选条目不能是符号链接：{key}")
+            info = path.stat()
+        except (FileNotFoundError, NotADirectoryError) as exc:
+            raise HTTPException(404, detail=f"所选条目不存在：{key}") from exc
+        is_dir = stat.S_ISDIR(info.st_mode)
+        if not is_dir and not stat.S_ISREG(info.st_mode):
+            raise HTTPException(400, detail=f"不支持下载此条目：{key}")
+        entries.append({"name": path.name, "path": path, "is_dir": is_dir,
+                        "size": 0 if is_dir else info.st_size, "mtime": info.st_mtime})
+        if is_dir:
+            remaining = limit - len(entries) - (len(selected) - index - 1)
+            scan = storage.bulk_download_scan(bucket, quote(key), max_items=remaining,
+                                              allow_empty=True)
+            if len(scan["entries"]) > remaining:
+                raise HTTPException(400, detail=f"归档内容超过 {limit} 项")
+            for entry in scan["entries"]:
+                entries.append({**entry, "name": f"{path.name}/{entry['name']}"})
+
+    root_name = prefix.rsplit("/", 1)[-1] if prefix else bucket
+    return _download_zip(request, actor, bucket, prefix, root_name, entries, selection=True)
 
 
 @router.delete("")
