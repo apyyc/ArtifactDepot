@@ -6,14 +6,15 @@ ArtifactDepot 是对外提供对象/文件仓库服务的 HTTP API，默认监�
 http://<主机IP>:8004
 ```
 
-除文件下载、`/health*`、`/metrics`、`/docs`、`/redoc`、`/static/*` 与 `GET /api/docs/{name}?raw=1` 外，接口返回统一 JSON：
+`/api/` 下的 JSON 成功响应通常包含以下字段：
 
 ```json
 { "code": 0, "message": "success", "data": {} }
 ```
 
 - 成功时 HTTP 通常为 `200`，`code` 为 `0`。
-- 失败时 HTTP 状态码表示错误类别（见 1.4），响应体为 `{"detail": "原因"}`。
+- 下载接口返回文件或 ZIP，`GET /api/docs/{name}?raw=1` 返回文本，`/metrics` 返回 Prometheus 文本。
+- 失败时 HTTP 状态码表示错误类别（见 1.4）。常规错误响应为 `{"detail": "原因"}`。文件下载的 Range 格式错误返回纯文本，参数校验错误的 `detail` 为数组。
 
 ---
 
@@ -33,7 +34,7 @@ token 传递方式：
 
 1. 请求头（推荐）：`Authorization: Bearer <token>`
 2. 查询参数：`?token=<token>`
-3. multipart 接口（上传/分片/合并/取消）额外支持表单字段 `token`；`initiate` 的 token 只认 query 或请求头。
+3. 上传、分片、合并、取消上传和选中项下载支持表单字段 `token`。`initiate` 的 token 只接受查询参数或请求头。
 
 校验规则：管理员 token 用常量时间比较；用户 token 查注册表。读接口默认公开；带 token 时必须是有效 token，且权限与资源范围必须匹配。
 
@@ -168,11 +169,11 @@ DELETE /api/objects
 
 **鉴权**：`object:delete`，并校验范围。
 
-**查询参数**：`bucket`、`key` 必填。
+**查询参数**：`bucket`、`key` 必填。`literal_key` 可选，默认 `false`。设为 `true` 时按字面 key 查找，HTTP 查询参数解码后保留 key 中的百分号序列，并拒绝符号链接。网页删除选中项时使用此模式。请求仍须按 URL 查询参数规则编码。
 
 **响应**：`data = {"deleted": "bucket/key"}`。
 
-规则：目录仅空可删（不隐藏内容）；含非隐藏文件/子目录时 `400`；对象/目录不存在 `404`。
+规则：目录仅在无可见内容时可删（隐藏的占位文件不计）；含非隐藏文件/子目录时 `400`；对象/目录不存在 `404`。
 
 ### 2.5 新建目录
 
@@ -251,7 +252,7 @@ POST /api/objects/presign
   "kind": "file", "mode": "time", "max_uses": null, "remaining": null, "expires": 1730000000 }
 ```
 
-`max_uses`/`remaining` 仅 `count` 模式有值；`expires` 仅 `time` 模式为时间戳。生成时校验参数，不强制对象已存在。返回的 `url` 已编码查询参数，可直接使用，包含 `&`、`#`、`+` 的 key 也适用。`kind=dir` 时响应额外带 `package` 进度快照，链接会立即返回，打包在后台继续。
+`max_uses`/`remaining` 仅 `count` 模式有值；`expires` 仅 `time` 模式为时间戳。生成前校验目标已存在且类型匹配，否则返回 `404`。返回的 `url` 已编码查询参数，可直接使用，包含 `&`、`#`、`+` 的 key 也适用。`kind=dir` 时响应额外带 `package` 进度快照，链接会立即返回，打包在后台继续。
 
 ### 2.8.1 目录签名链接（kind=dir）
 
@@ -273,8 +274,8 @@ POST /api/objects/signed-links/{link_id}/package/cancel   # 取消打包并作�
 - 打包中打开链接 → `409`（带 `Retry-After`），**不消耗次数**；`HEAD` 只探测不消耗次数；`GET` 成功才消费次数。
 - 成品是真实文件，下载走 `FileResponse`，支持 `HEAD/Range/ETag`；`If-None-Match` 命中 → `304`
   （不消耗次数）；成品或 `.ready.json` 丢失时 `GET` 返回 `409` 并自动补打包，恢复后可直接下载。
-- 列表/进度接口的 `package_state` 在打包阶段返回真实 `scanning/packaging`；链接过期/次数用尽/作废后
-  返回 `invalid`（即使成品仍在，等待后台清理）。对已就绪链接执行取消同样作废链接并删包。
+- 签名列表在每项的 `package_state` 中返回打包状态。进度和取消接口在 `data.state` 中返回状态，进度快照还包含 `phase`、`percent`、文件数和字节数。签发响应中的 `data.package` 使用同一快照结构。
+- 打包期间可返回 `scanning` 或 `packaging`。已失败或已取消的任务保留相应状态，其他已失效链接返回 `invalid`。取消已就绪链接会作废链接，并按配置清理成品。
 - ZIP 顶层文件夹名为目录最后一段。
 - 打包失败或被取消 → 删除半成品并**自动作废链接**（管理端重新生成）；空目录、超过 `package.max_items`、超过 `package.max_total_mb` 均视为失败。
 - 链接失效（过期 / 次数用完 / 作废）后，后台按 `package.cleanup_interval_seconds` 扫描，并延迟 `package.cleanup_grace_seconds` 删除 `.package`；`package.delete_on_revoke=true` 时作废立即删包。
@@ -341,6 +342,24 @@ GET /api/objects/download-bulk?bucket=<bucket>&prefix=<prefix>
 - 失败请求不写审计、不计下载指标；ZIP 不支持 Range。
 - 目录签名链接（§2.8.1）的成品下载保持同一语义：唯一可见文件直下 / 其他 ZIP；但成品是后台预打包的真实文件，支持 `HEAD/Range/ETag`。
 
+### 2.11.1 下载选中项
+
+```
+POST /api/objects/download-selection
+```
+
+**鉴权**：`object:download`，逐项校验 bucket 和 key 的范围。
+
+| 表单字段 | 必填 | 说明 |
+|---|---|---|
+| `bucket` | 是 | 所选条目所属 bucket |
+| `keys` | 是 | 重复传递的字段，每个字段填写一个 key，至少一项 |
+| `token` | 否 | 当查询参数和 Bearer 请求头均未提供令牌时使用 |
+
+接受 `application/x-www-form-urlencoded` 和 `multipart/form-data`。所有条目须位于同一目录，按字面 key 查找并去重。归档递归包含已选目录和空目录，跳过目录中的隐藏项及符号链接。选中项或归档内容超过 100000 项、直接选中符号链接或混选不同目录时返回 `400`，所选条目或 bucket 缺失时返回 `404`。
+
+返回 `200 application/zip`，始终流式传输 ZIP，包括仅选一个文件的情况。此网页内部接口由本手册提供契约。
+
 ### 2.12 分块并发下载
 
 服务端不新增分块端点，仍使用 `GET /api/objects/download`：客户端先 `HEAD` 探测大小、`Accept-Ranges`、`ETag`，再按 `Range` 并行请求；每片校验 `206` 与 `Content-Range`。
@@ -367,7 +386,7 @@ POST /api/objects/initiate
 
 **鉴权**：`upload:initiate`；提供 bucket/key 时额外校验范围。
 
-**参数**（query 或 multipart form；允许空 body，同名时 form 优先）：
+**参数**（查询参数、`multipart/form-data` 或 `application/x-www-form-urlencoded`。允许空正文，同名时表单优先）：
 
 | 参数 | 必填 | 说明 |
 |---|---|---|
@@ -672,6 +691,7 @@ GET /api/docs/{name}?raw=1    # text/plain 原文
 | POST | `/api/objects/presign` | `link:create` |
 | GET / HEAD | `/api/objects/download` | `object:download` / 签名 |
 | GET | `/api/objects/download-bulk` | `object:download` |
+| POST | `/api/objects/download-selection` | `object:download`（内部接口） |
 | DELETE | `/api/objects` | `object:delete` |
 | POST | `/api/objects/bulk-delete` | `object:delete_bulk` |
 | GET | `/api/objects/signed-links` | `link:list` |
@@ -690,7 +710,7 @@ GET /api/docs/{name}?raw=1    # text/plain 原文
 | DELETE | `/api/tokens` | `token:delete` |
 | GET | `/api/audit` | `audit:read` |
 
-> `GET /api/config`、`POST /api/config`、`GET /api/objects/uploads`、`HEAD /api/objects/download`、`/docs`、`/redoc`、`/openapi.json` 不进入 OpenAPI，不改变操作数。
+> OpenAPI 共 35 个操作。配置读写、未完成上传列表、下载 HEAD、选中项下载、目录打包进度与取消，以及规范和文档页面本身由手册说明。
 
 ---
 

@@ -120,3 +120,78 @@ def test_read_scope_range_enforced_when_token_required(ctx):
     assert buckets == ["demo"]
     # 匿名访问被 401
     assert c.get("/api/objects/list", params={"bucket": "demo"}).status_code == 401
+
+
+def test_openapi_describes_json_and_download_responses(ctx):
+    c, _, _ = ctx
+    spec = c.get("/openapi.json").json()
+    paths = spec["paths"]
+    models = spec["components"]["schemas"]
+    for operations in paths.values():
+        for operation in operations.values():
+            content = operation["responses"]["200"]["content"]
+            if "application/json" in content:
+                ref = content["application/json"]["schema"]["$ref"]
+                assert models[ref.rsplit("/", 1)[-1]]["properties"]
+
+    download = paths["/api/objects/download"]["get"]
+    for path in ("/api/objects/download", "/api/objects/download-bulk"):
+        responses = paths[path]["get"]["responses"]
+        assert "application/json" not in responses["200"]["content"]
+        assert responses["200"]["content"]["application/zip"]["schema"]["format"] == "binary"
+        assert "multipart/byteranges" in responses["206"]["content"]
+        assert "content" not in responses["304"]
+        assert "Content-Range" in responses["416"]["headers"]
+    assert "Retry-After" in download["responses"]["409"]["headers"]
+    metrics = paths["/metrics"]["get"]["responses"]
+    assert set(metrics["200"]["content"]) == {"text/plain"}
+    assert set(metrics["404"]["content"]) == {"application/json"}
+    docs = paths["/api/docs/{name}"]["get"]["responses"]["200"]["content"]
+    assert set(docs) == {"text/plain", "application/json"}
+
+    c.post("/api/buckets", json={"bucket": "docs"}, params={"token": ADMIN}).raise_for_status()
+    c.post("/api/objects", data={"bucket": "docs", "key": "bytes.bin", "token": ADMIN},
+           files={"file": ("bytes.bin", b"abc")}).raise_for_status()
+    query = {"bucket": "docs", "key": "bytes.bin", "token": ADMIN}
+    result = c.get("/api/objects/download", params=query, headers={"Range": "bytes=0-1"})
+    assert result.status_code == 206
+    assert result.content == b"ab"
+    assert result.headers["content-type"] in download["responses"]["206"]["content"]
+
+
+def test_openapi_describes_authentication_and_session_inputs(ctx):
+    c, _, _ = ctx
+    spec = c.get("/openapi.json").json()
+    paths = spec["paths"]
+    schemes = spec["components"]["securitySchemes"]
+    assert schemes["BearerToken"]["scheme"] == "bearer"
+    assert schemes["QueryToken"]["name"] == "token"
+    assert paths["/api/tokens"]["get"]["security"] == [{"BearerToken": []}, {"QueryToken": []}]
+    assert {} in paths["/api/objects/list"]["get"]["security"]
+    assert {"SignedLinkId": [], "SignedLinkKey": []} in paths["/api/objects/download"]["get"]["security"]
+
+    initiate = paths["/api/objects/initiate"]["post"]
+    fields = {"bucket", "key", "size", "resume", "upload_id"}
+    assert {p["name"] for p in initiate["parameters"] if not p["required"]} == fields
+    assert not initiate["requestBody"]["required"]
+    assert set(initiate["requestBody"]["content"]) == {
+        "multipart/form-data", "application/x-www-form-urlencoded",
+    }
+    for media in initiate["requestBody"]["content"].values():
+        assert set(media["schema"]["properties"]) == fields
+
+    c.post("/api/buckets", json={"bucket": "docs"}, params={"token": ADMIN}).raise_for_status()
+    auth = {"Authorization": f"Bearer {ADMIN}"}
+    url = "/api/objects/initiate"
+    legacy = c.post(url, headers=auth).raise_for_status().json()["data"]
+    assert legacy["staging"] != "target"
+    form = {"bucket": "docs", "key": "parts.bin", "size": "3"}
+    session = c.post(url, headers=auth, params={"size": 9}, data=form).raise_for_status().json()["data"]
+    assert session["size"] == 3
+    resumed = c.post(url, headers=auth, params={"resume": True, "upload_id": session["upload_id"]})
+    assert resumed.raise_for_status().json()["data"]["resumed"]
+
+    manual = c.get("/api/docs/api_rules", params={"raw": 1}).raise_for_status().text
+    assert "POST /api/objects/download-selection" in manual
+    assert "`literal_key`" in manual
+    assert "`data.state`" in manual

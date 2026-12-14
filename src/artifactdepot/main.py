@@ -22,6 +22,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from artifactdepot import packaging, storage
 from artifactdepot.api.docs import router as docs_router
 from artifactdepot.api.objects import router as objects_router
+from artifactdepot.api.openapi import SECURITY_SCHEMES
 from artifactdepot.api.system import router as system_router
 from artifactdepot.config import (config_warnings, get_config, get_package_settings,
                                   get_upload_settings)
@@ -256,3 +257,15 @@ app.include_router(system_router)
 app.include_router(objects_router)
 app.include_router(docs_router)
 app.include_router(web_router)
+
+
+_default_openapi = app.openapi
+
+
+def _openapi():
+    spec = _default_openapi()
+    spec.setdefault("components", {})["securitySchemes"] = SECURITY_SCHEMES
+    return spec
+
+
+app.openapi = _openapi

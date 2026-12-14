@@ -1,9 +1,22 @@
 # Changelog
 
-ArtifactDepot v0.12.2 — 所有对本项目的重要更改都将记录在此文件中。
+ArtifactDepot v0.12.3 — 所有对本项目的重要更改都将记录在此文件中。
 
 本日志格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.0.0/)，
 版本号遵循 [语义化版本规范](https://semver.org/lang/zh-CN/)。
+
+---
+
+## [0.12.3] - 2026-12-15
+
+### Fixed
+
+- 修正 OpenAPI 中的下载响应类型、响应结构、鉴权声明和分片上传参数。
+- 补充选中项下载及字面删除参数说明，修正目录打包进度字段。
+
+### Tests
+
+- OpenAPI 3.1.0 校验通过，103 项相关测试通过。
 
 ---
 

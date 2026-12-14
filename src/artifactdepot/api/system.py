@@ -28,6 +28,9 @@ from artifactdepot.permissions import (
     ALL_SCOPES, DEFAULT_ROLE, PERMISSION_CATALOG, PUBLIC_CATALOG, ROLE_PRESETS,
 )
 
+from artifactdepot.api import schemas as schema
+from artifactdepot.api.openapi import OPTIONAL_TOKEN_SECURITY, TEXT_CONTENT, TOKEN_SECURITY, responses
+
 router = APIRouter(tags=["System"])
 
 
@@ -55,7 +58,7 @@ def _public_catalog():
 # 不带 token 时按 require_read_token 决定是否公开；带 token 时必须有效且具备 scope。
 
 
-@router.get("/api/auth/permissions")
+@router.get("/api/auth/permissions", responses=responses(schema.Result[schema.Permissions]))
 async def permissions_catalog():
     """公开：返回全部接口与权限点目录、角色预设（供“逐接口勾选 + 生成 token”前端渲染）"""
     return {"code": 0, "message": "success", "data": {
@@ -78,8 +81,9 @@ async def permissions_catalog():
     }}
 
 
-@router.get("/api/auth/check")
-async def auth_check(request: Request, token: str = Query("")):
+@router.get("/api/auth/check", responses=responses(schema.Result[schema.AuthCheck]),
+            openapi_extra=OPTIONAL_TOKEN_SECURITY)
+async def auth_check(request: Request, token: str = Query("", include_in_schema=False)):
     """轻量校验 token：返回是否有效 + 操作者身份 + 权限（前端上传/下载前先审核）"""
     token = token or extract_token(request)
     principal = await resolve_principal(token)
@@ -101,19 +105,19 @@ async def auth_check(request: Request, token: str = Query("")):
     return {"code": 0, "message": "success", "data": data}
 
 
-@router.get("/health")
+@router.get("/health", responses=responses(schema.Health))
 async def health():
     root = storage.get_root()
     return {"status": "ok", "depot_dir": str(root), "exists": root.exists()}
 
 
-@router.get("/health/live")
+@router.get("/health/live", responses=responses(schema.Liveness))
 async def health_live():
     """liveness：进程活着就返回 200。"""
     return {"status": "alive"}
 
 
-@router.get("/health/ready")
+@router.get("/health/ready", responses=responses(schema.Readiness, 503))
 async def health_ready():
     """readiness：depot 目录存在且可写才返回 200，否则 503。"""
     root = storage.get_root()
@@ -122,7 +126,7 @@ async def health_ready():
     return {"status": "ready", "depot_dir": str(root)}
 
 
-@router.get("/metrics")
+@router.get("/metrics", response_class=Response, responses=responses(None, 404, content=TEXT_CONTENT))
 async def metrics():
     """Prometheus 文本格式指标；config.metrics_enabled=false 时 404。"""
     if not bool(get_config().get("metrics_enabled", True)):
@@ -131,7 +135,8 @@ async def metrics():
                     media_type="text/plain; version=0.0.4; charset=utf-8")
 
 
-@router.post("/api/config/reload")
+@router.post("/api/config/reload", responses=responses(schema.Result[schema.ReloadedConfig], 400, 401, 403),
+             openapi_extra=TOKEN_SECURITY)
 async def config_reload(request: Request,
                         actor: Principal = Depends(require_scope("config:write"))):
     """手动重新加载 config/config.json + config/.env。
@@ -190,7 +195,8 @@ async def update_runtime_config(body: ConfigUpdateRequest, request: Request,
 
 
 
-@router.get("/api/buckets")
+@router.get("/api/buckets", responses=responses(schema.Result[list[str]], 401, 403),
+            openapi_extra=OPTIONAL_TOKEN_SECURITY)
 async def list_buckets(request: Request):
     """列 bucket。
 
@@ -209,7 +215,8 @@ class CreateBucketRequest(BaseModel):
     bucket: str
 
 
-@router.post("/api/buckets")
+@router.post("/api/buckets", responses=responses(schema.Result[schema.BucketCreated], 400, 401, 403),
+             openapi_extra=TOKEN_SECURITY)
 async def create_bucket(body: CreateBucketRequest, request: Request,
                         actor: Principal = Depends(require_scope("bucket:create"))):
     """显式创建 bucket（幂等）：已存在返回 created=false"""
@@ -247,7 +254,7 @@ def _record_public(token: str, rec: dict, reveal: bool) -> dict:
     return out
 
 
-@router.get("/api/tokens")
+@router.get("/api/tokens", responses=responses(schema.TokenList, 401, 403), openapi_extra=TOKEN_SECURITY)
 async def list_tokens(request: Request,
                       reveal: bool = Query(False, description="是否返回 token 明文（仅管理员）"),
                       actor: Principal = Depends(require_scope("token:read"))):
@@ -305,7 +312,8 @@ class TokenEntry(BaseModel):
     description: str = ""
 
 
-@router.post("/api/tokens")
+@router.post("/api/tokens", responses=responses(schema.Result[schema.TokenRecord], 400, 401, 403),
+             openapi_extra=TOKEN_SECURITY)
 async def add_token_entry(body: TokenEntry, request: Request,
                           actor: Principal = Depends(require_scope("token:write"))):
     """生成 / 登记带权限的 token。
@@ -400,7 +408,9 @@ class TokenScopesUpdate(BaseModel):
     scopes: List[str]
 
 
-@router.patch("/api/tokens/by-id/{record_id}/scopes")
+@router.patch("/api/tokens/by-id/{record_id}/scopes",
+              responses=responses(schema.Result[schema.TokenRecord], 400, 401, 403, 404),
+              openapi_extra=TOKEN_SECURITY)
 async def update_token_scopes(record_id: str, body: TokenScopesUpdate, request: Request,
                               actor: Principal = Depends(require_scope("token:update"))):
     """通过注册表中的记录标识修改权限点。"""
@@ -411,7 +421,8 @@ async def update_token_scopes(record_id: str, body: TokenScopesUpdate, request: 
     raise HTTPException(404, detail="Token 记录已变更，请重新查询注册表")
 
 
-@router.put("/api/tokens/{value}")
+@router.put("/api/tokens/{value}", responses=responses(schema.Result[schema.TokenRecord], 400, 401, 403, 404),
+            openapi_extra=TOKEN_SECURITY)
 async def update_token_entry(value: str, body: TokenUpdate, request: Request):
     """更新已有 token 的记录（不传字段则沿用原值）。"""
     actor = await require_principal(request)
@@ -495,7 +506,8 @@ def _update_token_entry(value: str, body: TokenUpdate, request: Request, actor: 
     return {"code": 0, "message": "success", "data": _record_public(value, rec, False)}
 
 
-@router.delete("/api/tokens")
+@router.delete("/api/tokens", responses=responses(schema.Result[schema.TokenDeleted], 400, 401, 403, 404),
+               openapi_extra=TOKEN_SECURITY)
 async def del_token(value: str, request: Request,
                     actor: Principal = Depends(require_scope("token:delete"))):
     """移除 token（如用户重置/注销）；value 为要删除的 token
@@ -526,7 +538,8 @@ async def del_token(value: str, request: Request,
 # 审计查询
 # ---------------------------------------------------------------------------
 
-@router.get("/api/audit")
+@router.get("/api/audit", responses=responses(schema.Result[list[schema.AuditEvent]], 401, 403),
+            openapi_extra=TOKEN_SECURITY)
 async def list_audit(request: Request,
                      bucket: str = Query("", description="按 bucket 过滤"),
                      key: str = Query("", description="按 key 精确过滤"),

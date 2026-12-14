@@ -15,6 +15,9 @@ from pathlib import Path
 from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import PlainTextResponse
 
+from artifactdepot.api import schemas as schema
+from artifactdepot.api.openapi import TEXT_CONTENT, responses
+
 router = APIRouter(prefix="/api/docs", tags=["Docs"])
 
 # 文档白名单：name -> (标题, 相对项目根的路径)；只暴露这几个文件，避免任意路径读取
@@ -42,7 +45,7 @@ def _lookup(name: str):
     return None, None
 
 
-@router.get("")
+@router.get("", responses=responses(schema.Result[list[schema.Document]]))
 async def list_docs():
     """列出可查看的文档（公开）：前端渲染下拉框"""
     items = [{"name": key, "title": title, "available": _path(rel).is_file()}
@@ -50,7 +53,7 @@ async def list_docs():
     return {"code": 0, "message": "success", "data": items}
 
 
-@router.get("/{name}")
+@router.get("/{name}", responses=responses(schema.Result[schema.DocumentContent], 404, content=TEXT_CONTENT))
 async def get_doc(name: str, raw: bool = Query(False, description="true = 直接返回 text/plain")):
     """返回指定文档内容（公开）。容器镜像未包含 docs/ 时返回 404 + 明确原因。"""
     title, path = _lookup(name)

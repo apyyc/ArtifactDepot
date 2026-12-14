@@ -15,6 +15,7 @@ import stat
 import tempfile
 import time
 from pathlib import Path
+from typing import Annotated
 from urllib.parse import quote, urlencode
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, Response, UploadFile
@@ -28,6 +29,12 @@ from artifactdepot.auth import (
 )
 from artifactdepot.observability import DELETES, DOWNLOADS, UPLOADS
 from artifactdepot.config import get_config, public_package_settings, public_upload_settings
+
+from artifactdepot.api import schemas as schema
+from artifactdepot.api.openapi import (
+    DOWNLOAD_SECURITY, FILE_DOWNLOAD_RESPONSES, INITIATE_REQUEST, NOT_MODIFIED, OPTIONAL_TOKEN_SECURITY,
+    RANGE_HEADERS, TOKEN_SECURITY, responses,
+)
 
 router = APIRouter(prefix="/api/objects", tags=["Objects"])
 
@@ -120,13 +127,14 @@ def _range_span(range_header: str, total: int):
 # 且资源范围越界一律 403（不再降级为匿名，否则 bucket 范围会被绕过）。
 
 
-@router.post("")
+@router.post("", responses=responses(schema.Result[schema.ObjectWritten], 400, 401, 403, 409, 413),
+             openapi_extra=TOKEN_SECURITY)
 async def upload(
     request: Request,
     file: UploadFile = File(...),
     bucket: str = Form(...),
     key: str = Form(...),
-    token: str = Form(""),
+    token: str = Form("", description="也可用此字段传令牌。查询参数和 Bearer 优先。"),
     source_url: str = Form(""),
     note: str = Form(""),
     overwrite: bool = Form(True),
@@ -194,7 +202,8 @@ async def upload(
     return {"code": 0, "message": "success", "data": result}
 
 
-@router.get("/list")
+@router.get("/list", responses=responses(schema.Result[schema.ObjectPage], 400, 401, 403),
+            openapi_extra=OPTIONAL_TOKEN_SECURITY)
 async def list_objects(request: Request, bucket: str, prefix: str = "",
                        limit: int = Query(0, ge=0, le=10000,
                                           description="0=不限；>0 时按 offset 分页"),
@@ -215,7 +224,10 @@ async def list_objects(request: Request, bucket: str, prefix: str = "",
             "data": {"bucket": bucket, "prefix": prefix, **result}}
 
 
-@router.get("/head")
+@router.get("/head",
+            responses={**responses(schema.Result[schema.ObjectInfo], 400, 401, 403, 404,
+                                   headers=NOT_MODIFIED["headers"]), 304: NOT_MODIFIED},
+            openapi_extra={**TOKEN_SECURITY, "parameters": [RANGE_HEADERS[-1]]})
 async def head(request: Request, response: Response, bucket: str, key: str,
                actor: Principal = Depends(require_scope("object:head"))):
     """对象元信息探测（S3 HeadObject 语义）：不存在 404；支持 ETag / If-None-Match(304)。"""
@@ -315,16 +327,20 @@ async def _download_dir_link(request: Request, bucket: str, key: str,
 
 
 @router.head("/download", include_in_schema=False)
-@router.get("/download")
+@router.get("/download", response_class=Response,
+            responses={**FILE_DOWNLOAD_RESPONSES,
+                       409: {"model": schema.Error, "description": "目录打包尚未就绪",
+                             "headers": {"Retry-After": {"schema": {"type": "integer"}}}}},
+            openapi_extra={**DOWNLOAD_SECURITY, "parameters": RANGE_HEADERS})
 async def download(
     request: Request,
     bucket: str,
     key: str,
-    expires: str = Query(None, description="旧式 HMAC 签名过期时间戳（兼容）"),
-    sig: str = Query(None, description="旧式 HMAC 签名（兼容）"),
-    link: str = Query(None, description="签名链接 ID（注册表）"),
-    tk: str = Query(None, description="签名链接密钥"),
-    token: str = Query("", description="访问令牌（非签名链接时必填）"),
+    expires: str = Query(None, description="旧式 HMAC 签名过期时间戳（兼容）", include_in_schema=False),
+    sig: str = Query(None, description="旧式 HMAC 签名（兼容）", include_in_schema=False),
+    link: str = Query(None, description="签名链接 ID（注册表）", include_in_schema=False),
+    tk: str = Query(None, description="签名链接密钥", include_in_schema=False),
+    token: str = Query("", description="访问令牌（非签名链接时必填）", include_in_schema=False),
 ):
     """下载对象（GetObject）。签名链接（link+tk / expires+sig）免 token；否则需 object:download。
 
@@ -412,7 +428,8 @@ async def download(
                         headers={"ETag": etag} if etag else {})
 
 
-@router.get("/download-bulk")
+@router.get("/download-bulk", response_class=Response, responses=FILE_DOWNLOAD_RESPONSES,
+            openapi_extra={**TOKEN_SECURITY, "parameters": RANGE_HEADERS})
 async def download_bulk(request: Request, bucket: str, prefix: str = "",
                         actor: Principal = Depends(require_scope("object:download"))):
     """一键下载当前目录（DownloadBulk）。需要 object:download，沿用资源范围校验。
@@ -512,10 +529,11 @@ async def download_selection(request: Request, bucket: str = Form(...),
     return _download_zip(request, actor, bucket, prefix, root_name, entries, selection=True)
 
 
-@router.delete("")
+@router.delete("", responses=responses(schema.Result[schema.ObjectDeleted], 400, 401, 403, 404),
+               openapi_extra=TOKEN_SECURITY)
 async def delete(bucket: str, key: str,
                  request: Request, actor: Principal = Depends(require_scope("object:delete")),
-                 literal_key: bool = False):
+                 literal_key: Annotated[bool, Query(description="按字面 key 删除，不再解码百分号序列；拒绝符号链接")] = False):
     """删除对象或目录（DeleteObject）。需要 object:delete 权限"""
     ensure_scope(actor, "object:delete", bucket=bucket, key=key)
     result = storage.delete_object(bucket, key, literal_key=literal_key)
@@ -533,7 +551,8 @@ class BulkDeleteRequest(BaseModel):
     confirm: str = ""               # 执行时必填：prefix 最后一段（根目录为 bucket 名）
 
 
-@router.post("/bulk-delete")
+@router.post("/bulk-delete", responses=responses(schema.Result[schema.BulkDeleted], 400, 401, 403, 404),
+             openapi_extra=TOKEN_SECURITY)
 async def bulk_delete(body: BulkDeleteRequest, request: Request,
                       actor: Principal = Depends(require_scope("object:delete_bulk"))):
     """批量删除当前目录内容（一键清空）。需要 object:delete_bulk。
@@ -571,7 +590,8 @@ class MkdirRequest(BaseModel):
     key: str
 
 
-@router.post("/mkdir")
+@router.post("/mkdir", responses=responses(schema.Result[schema.ObjectKey], 400, 401, 403),
+             openapi_extra=TOKEN_SECURITY)
 async def mkdir(body: MkdirRequest, request: Request,
                 actor: Principal = Depends(require_scope("object:mkdir"))):
     """新建目录：按 key 创建目录树 + 隐藏 .keep 占位"""
@@ -588,7 +608,8 @@ class RenameRequest(BaseModel):
     overwrite: bool = False
 
 
-@router.post("/rename")
+@router.post("/rename", responses=responses(schema.Result[schema.ObjectRenamed], 400, 401, 403, 404, 409),
+             openapi_extra=TOKEN_SECURITY)
 async def rename(body: RenameRequest, request: Request,
                  actor: Principal = Depends(require_scope("object:rename"))):
     """重命名/移动目录或对象：整体迁移前缀下对象与 .keep 占位，失败回滚"""
@@ -619,7 +640,8 @@ class PresignRequest(BaseModel):
         return value
 
 
-@router.post("/presign")
+@router.post("/presign", responses=responses(schema.Result[schema.SignedLinkCreated], 400, 401, 403, 404),
+             openapi_extra=TOKEN_SECURITY)
 async def presign(body: PresignRequest,
                   request: Request, actor: Principal = Depends(require_scope("link:create"))):
     """生成签名下载链接。需要 link:create；资源范围允许的 bucket/key 才能签。
@@ -700,7 +722,7 @@ async def package_cancel(link_id: str, request: Request,
     return {"code": 0, "message": "success", "data": data}
 
 
-@router.get("/signed-links/config")
+@router.get("/signed-links/config", responses=responses(schema.Result[schema.SignedLinkSettings]))
 async def signed_links_config():
     """返回签名链接次数/时效上下限 + 目录打包能力，供前端渲染校验与提示。"""
     cfg = get_config().get("signed_links", {})
@@ -713,7 +735,8 @@ async def signed_links_config():
     }}
 
 
-@router.get("/signed-links")
+@router.get("/signed-links", responses=responses(schema.Result[list[schema.SignedLinkRecord]], 401, 403),
+            openapi_extra=TOKEN_SECURITY)
 async def list_signed_links(request: Request,
                             actor: Principal = Depends(require_scope("link:list"))):
     """列签名链接：有 link:list 权限可见；完整链接 URL 仅管理员/创建者可看"""
@@ -740,7 +763,8 @@ def _link_in_scope(principal: Principal, link: dict) -> bool:
     return resource_allowed(principal, link.get("bucket", ""), link.get("key", ""))
 
 
-@router.post("/signed-links/{link_id}/revoke")
+@router.post("/signed-links/{link_id}/revoke", responses=responses(schema.Success, 401, 403, 404),
+             openapi_extra=TOKEN_SECURITY)
 async def revoke_link(link_id: str, request: Request,
                       actor: Principal = Depends(require_scope("link:revoke"))):
     """作废签名链接：管理员可作废任意；用户只能作废自己创建的"""
@@ -814,12 +838,13 @@ def _ensure_upload_target_scope(actor: Principal, scope: str, upload_id: str) ->
         ensure_scope(actor, scope, bucket=session["bucket"], key=session.get("key", ""))
 
 
-@router.post("/initiate")
+@router.post("/initiate", responses=responses(schema.Result[schema.UploadSession], 400, 401, 403, 409),
+             openapi_extra=INITIATE_REQUEST)
 async def initiate_upload(request: Request,
                           actor: Principal = Depends(require_scope("upload:initiate"))):
     """创建/恢复分片上传会话，返回 upload_id、上传配置与续传信息。
 
-    参数（query 与 multipart form 均可，允许空 body 向后兼容）：
+    参数（query、multipart、urlencoded 均可，表单值优先，允许空 body）：
       `bucket`/`key`（提供时会话落在目标文件父目录 `.artifactdepot-uploads/<id>/`，
       并追加资源范围校验）、`size`（总字节数）、`resume`（默认 false）、
       `upload_id`（resume=true 时指定复用）。
@@ -873,13 +898,14 @@ async def initiate_upload(request: Request,
     }}
 
 
-@router.post("/chunk")
+@router.post("/chunk", responses=responses(schema.Result[schema.ChunkWritten], 400, 401, 403, 413),
+             openapi_extra=TOKEN_SECURITY)
 async def upload_chunk(
     request: Request,
     upload_id: str = Form(...),
     index: int = Form(...),
     chunk: UploadFile = File(...),
-    token: str = Form(""),
+    token: str = Form("", description="也可用此字段传令牌。查询参数和 Bearer 优先。"),
 ):
     """上传一个分片（multipart：upload_id + index + chunk 文件）。权限 upload:chunk
 
@@ -914,7 +940,8 @@ async def upload_chunk(
     return {"code": 0, "message": "success", "data": result}
 
 
-@router.post("/complete")
+@router.post("/complete", responses=responses(schema.Result[schema.ObjectWritten], 400, 401, 403, 409, 413),
+             openapi_extra=TOKEN_SECURITY)
 async def complete_upload(
     request: Request,
     upload_id: str = Form(...),
@@ -925,7 +952,7 @@ async def complete_upload(
     note: str = Form(""),
     overwrite: bool = Form(True),
     public_ip: str = Form(""),
-    token: str = Form(""),
+    token: str = Form("", description="也可用此字段传令牌。查询参数和 Bearer 优先。"),
 ):
     """合并分片并完成上传。权限 upload:complete，并校验 bucket/key 资源范围
 
@@ -963,11 +990,12 @@ async def list_pending_uploads(
     return {"code": 0, "message": "success", "data": {"items": items, "count": len(items)}}
 
 
-@router.post("/abort")
+@router.post("/abort", responses=responses(schema.Result[schema.UploadAborted], 400, 401, 403),
+             openapi_extra=TOKEN_SECURITY)
 async def abort_upload(
     request: Request,
     upload_id: str = Form(...),
-    token: str = Form(""),
+    token: str = Form("", description="也可用此字段传令牌。查询参数和 Bearer 优先。"),
 ):
     """取消分片上传并清理临时分片。权限 upload:abort"""
     tok = await extract_form_token(request) or token.strip()
