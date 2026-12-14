@@ -39,15 +39,19 @@ LABEL org.opencontainers.image.version="${APP_VERSION}"
 
 # 安装 Supervisor + curl（健康检查用）+ tzdata（容器内统一中国时区）
 # 先把 Alpine apk 源换成清华镜像：官方源 dl-cdn.alpinelinux.org 的 DNS 返回 IPv6，
-# 本机 IPv6 不通时 apk 会死等首连接（假死不超时）；清华源 IPv4 可达且更快
+# 本机 IPv6 不通时 apk 会死等首连接；清华源不可用时回退到阿里云源
 ENV TZ=Asia/Shanghai
 RUN sed -i 's#https://dl-cdn.alpinelinux.org#https://mirrors.tuna.tsinghua.edu.cn#g' /etc/apk/repositories \
-    && apk add --no-cache supervisor curl tzdata
+    && (apk add --no-cache supervisor curl tzdata \
+        || (sed -i 's#https://mirrors.tuna.tsinghua.edu.cn#https://mirrors.aliyun.com#g' /etc/apk/repositories \
+            && apk add --no-cache supervisor curl tzdata))
 
 # Python 依赖：版本锁定在 requirements.txt，构建可复现
 COPY requirements.txt /tmp/requirements.txt
-RUN pip install --no-cache-dir -i https://pypi.tuna.tsinghua.edu.cn/simple \
+RUN (pip install --no-cache-dir -i https://pypi.tuna.tsinghua.edu.cn/simple \
         -r /tmp/requirements.txt \
+    || pip install --no-cache-dir -i https://mirrors.aliyun.com/pypi/simple/ \
+        -r /tmp/requirements.txt) \
     && rm -f /tmp/requirements.txt
 
 # 复制源码 + 文档（前端「API 文档」入口读 docs/*.md、README/CHANGELOG）
