@@ -175,3 +175,21 @@ def test_transfer_defaults_follow_current_server(desktop, monkeypatch):
     assert browse.concurrency_var.get() == "2"
     assert browse.chunk_concurrency_var.get() == "自动"
     assert browse.download_concurrency_var.get() == "6"
+
+
+def test_transfer_layout_tracks_available_space(desktop, tmp_path):
+    app, _, _ = desktop
+    browse = app.browse
+    paths = [tmp_path / f"sample-{i}.bin" for i in range(4)]
+    for path in paths:
+        path.write_bytes(b"sample")
+    browse.add_files([str(path) for path in paths])
+    app.root.deiconify()
+    app.root.update()
+    assert int(browse.queue_tree.cget("height")) == 3
+    app.root.geometry("1000x680")
+    app.root.update()
+    assert int(browse.queue_tree.cget("height")) == 1
+    assert browse.tree.winfo_height() >= browse.queue_tree.winfo_height()
+    assert browse.tree.xview() == (0.0, 1.0)
+    assert app.token_entry.cget("show") == "*"

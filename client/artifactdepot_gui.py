@@ -639,7 +639,13 @@ class BrowseTab(ttk.Frame):
         self.queue_scrollbar = make_scrollbar(up, self.queue_tree.yview)
         self.queue_scrollbar.grid(row=2, column=1, sticky="ns", pady=(2, 0))
         self.queue_tree.configure(yscrollcommand=self.queue_scrollbar.set)
+        self.bind("<Configure>", self._fit_queue)
         self._render_queue()
+
+    def _fit_queue(self, event=None):
+        # 窗口较矮时给下方文件列表留出空间，较大窗口显示更多并行任务。
+        rows = min(len(self.queue), 3 if self.winfo_height() >= 560 else 1)
+        self.queue_tree.configure(height=max(1, rows))
 
     def _build_file_table(self):
         table_box = ttk.Frame(self, style="Panel.TFrame")
@@ -649,8 +655,8 @@ class BrowseTab(ttk.Frame):
         cols = ("name", "size", "time", "source", "uploader")
         self.tree = ttk.Treeview(table_box, columns=cols, show="headings", selectmode="browse")
         for col, text, width, anchor in (
-                ("name", "名称", 400, "w"), ("size", "大小", 110, "e"),
-                ("time", "时间", 160, "w"), ("source", "来源", 210, "w"),
+                ("name", "名称", 330, "w"), ("size", "大小", 110, "e"),
+                ("time", "时间", 160, "w"), ("source", "来源", 170, "w"),
                 ("uploader", "上传者", 120, "w")):
             self.tree.heading(col, text=text)
             self.tree.column(col, width=width, anchor=anchor, stretch=(col in ("name", "source")))
@@ -1247,6 +1253,7 @@ class BrowseTab(ttk.Frame):
                 self.queue_tree.insert("", "end", iid=q["path"], values=(
                     q["name"], fmt_size(q["size"]), f"{q['pct']}%", q["status"]))
             has_items = bool(self.queue)
+        self._fit_queue()
         for widget in (self.queue_tree, self.queue_scrollbar):
             if has_items:
                 widget.grid()
@@ -2126,9 +2133,9 @@ class App:
         server.pack(side="left", padx=(6, 12))
         server.bind("<Return>", lambda e: self.verify())
         ttk.Label(bar, text="访问令牌", style="PanelMuted.TLabel").pack(side="left")
-        token = ttk.Entry(bar, textvariable=self.token_var, width=38)
-        token.pack(side="left", padx=(6, 10))
-        token.bind("<Return>", lambda e: self.verify())
+        self.token_entry = ttk.Entry(bar, textvariable=self.token_var, width=38, show="*")
+        self.token_entry.pack(side="left", padx=(6, 10))
+        self.token_entry.bind("<Return>", lambda e: self.verify())
         ttk.Button(bar, text="校验令牌", style="Accent.TButton",
                    command=self.verify).pack(side="left")
         self.conn_info = ttk.Label(bar, text="", style="PanelMuted.TLabel")
