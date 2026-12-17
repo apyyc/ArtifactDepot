@@ -278,10 +278,10 @@ def bucket_dir(bucket: str) -> Path:
     return d
 
 
-def object_path(bucket: str, key: str) -> Path:
+def object_path(bucket: str, key: str, *, decode: bool = True) -> Path:
     """安全解析对象在磁盘上的路径（文件或目录），确保落在仓库根内"""
     validate_bucket(bucket)
-    k = validate_key(key)
+    k = validate_key(key, decode=decode)
     if not k:
         raise HTTPException(400, detail="key 不能为空")
     root = get_root().resolve()
@@ -732,7 +732,7 @@ MAX_BULK_DOWNLOAD_ITEMS = 100000
 
 def bulk_download_scan(bucket: str, prefix: str = "",
                        max_items: int | None = None, *,
-                       allow_empty: bool = False) -> dict:
+                       allow_empty: bool = False, decode: bool = True) -> dict:
     """只读扫描「一键下载」目标目录：返回可见文件/子目录清单与统计。
 
     供 API 层做「单文件直下 / ZIP」判定与 ZIP 打包，不修改任何数据：
@@ -745,7 +745,7 @@ def bulk_download_scan(bucket: str, prefix: str = "",
     """
     limit = MAX_BULK_DOWNLOAD_ITEMS if max_items is None else max(1, int(max_items))
     validate_bucket(bucket)
-    k = validate_key(prefix)
+    k = validate_key(prefix, decode=decode)
     bdir = bucket_dir(bucket)
     if not bdir.is_dir():
         raise HTTPException(404, detail=f"bucket 不存在：{bucket}")
@@ -1093,15 +1093,15 @@ def head_object(bucket: str, key: str) -> dict:
             "mtime": _mtime_iso(st.st_mtime)}
 
 
-def object_etag(bucket: str, key: str) -> str:
+def object_etag(bucket: str, key: str, *, decode: bool = True) -> str:
     """对象 ETag：优先用清单里的 SHA-256（强 ETag），否则回退 size-mtime。
 
     文件不存在或 key 指向目录时返回 ""。
     """
-    p = object_path(bucket, key)
+    p = object_path(bucket, key, decode=decode)
     if not p.is_file():
         return ""
-    k = validate_key(key)
+    k = validate_key(key, decode=decode)
     entry = _manifest_load(bucket).get(k, {}) or {}
     sha = (entry.get("sha256") or "").strip()
     if sha:

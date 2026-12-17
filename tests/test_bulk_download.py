@@ -563,6 +563,25 @@ def test_browser_download(ctx, endpoint, fields):
     assert "attachment" in response.headers["content-disposition"]
 
 
+def test_browser_download_preserves_literal_percent_names(ctx):
+    c, depot, _ = ctx
+    _up(c, "demo", "literal dir/report name.txt", b"other")
+    prefix = "literal%20dir"
+    key = f"{prefix}/report%20name.txt"
+    (depot / "demo" / prefix).mkdir()
+    (depot / "demo" / key).write_bytes(b"literal")
+    fields = {"bucket": "demo", "token": ADMIN}
+    file = c.post("/api/objects/download", data={**fields, "key": key})
+    directory = c.post(BULK, data={**fields, "prefix": prefix})
+    for response in (file, directory):
+        assert response.status_code == 200
+        assert response.content == b"literal"
+        assert "report%2520name.txt" in response.headers["content-disposition"]
+        assert response.headers["etag"] == file.headers["etag"]
+    assert (depot / "demo" / key).read_bytes() == b"literal"
+    assert (depot / "demo" / "literal dir" / "report name.txt").read_bytes() == b"other"
+
+
 # ===========================================================================
 # 附加：项数上限 / 大文件分块 / 流式中断
 # ===========================================================================

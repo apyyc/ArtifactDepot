@@ -16,7 +16,7 @@ import tempfile
 import time
 from pathlib import Path
 from typing import Annotated
-from urllib.parse import quote, urlencode
+from urllib.parse import urlencode
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, Response, UploadFile
 from fastapi.responses import FileResponse, StreamingResponse
@@ -369,7 +369,10 @@ async def download(
     2. expires+sig（旧式 HMAC）→ 校验签名，免 token（仅文件）；
     3. 否则 → token 必须含 object:download 且资源范围允许
     """
-    p = storage.object_path(bucket, key)
+    decode = request.method != "POST"
+    if not decode:
+        key = storage.validate_key(key, decode=False)
+    p = storage.object_path(bucket, key, decode=decode)
     is_head = request.method == "HEAD"
 
     if link is not None or tk is not None:
@@ -401,7 +404,7 @@ async def download(
         raise HTTPException(404, detail=f"对象不存在：{bucket}/{key}")
 
     # ETag / 条件请求：命中 If-None-Match 直接 304，不再传输文件体
-    etag = storage.object_etag(bucket, key)
+    etag = storage.object_etag(bucket, key, decode=decode)
     if _etag_matches(request.headers.get("if-none-match", ""), etag):
         extra = {"not_modified": True}
         if is_head:
@@ -457,15 +460,18 @@ async def download_bulk(request: Request, bucket: str, prefix: str = "",
     - 其他非空情况 → 流式 ZIP（ZIP_STORED/ZIP64、无 Content-Length、不落临时文件）；
     - 空目录 / 不存在 / 不是目录 → 404；prefix 解析到 bucket 外 → 400。
     """
+    decode = request.method != "POST"
+    if not decode:
+        prefix = storage.validate_key(prefix, decode=False)
     ensure_scope(actor, "object:download", bucket=bucket, key=prefix)
-    scan = storage.bulk_download_scan(bucket, prefix)
+    scan = storage.bulk_download_scan(bucket, prefix, decode=decode)
     single = scan["single_file"]
     if single is not None:
         ip = _client_ip(request)
         public_ip = _public_ip(request)
         key = scan["single_file_key"]
         p = single["path"]
-        etag = storage.object_etag(bucket, key)
+        etag = storage.object_etag(bucket, key, decode=False)
         if _etag_matches(request.headers.get("if-none-match", ""), etag):
             storage.audit("download", bucket, key, actor.actor, ip, size=0,
                           public_ip=public_ip,
@@ -536,8 +542,8 @@ async def download_selection(request: Request, bucket: str = Form(...),
                         "size": 0 if is_dir else info.st_size, "mtime": info.st_mtime})
         if is_dir:
             remaining = limit - len(entries) - (len(selected) - index - 1)
-            scan = storage.bulk_download_scan(bucket, quote(key), max_items=remaining,
-                                              allow_empty=True)
+            scan = storage.bulk_download_scan(bucket, key, max_items=remaining,
+                                              allow_empty=True, decode=False)
             if len(scan["entries"]) > remaining:
                 raise HTTPException(400, detail=f"归档内容超过 {limit} 项")
             for entry in scan["entries"]:
