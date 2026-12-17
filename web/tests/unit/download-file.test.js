@@ -1,106 +1,36 @@
 // Copyright 2026 apyyc
 // SPDX-License-Identifier: Apache-2.0
 
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-
-import { toastState } from '../../src/composables/useToast'
+import { afterEach, expect, it, vi } from 'vitest'
 import { browseState } from '../../src/stores/browse'
-import { downloadFile, downloadProgress } from '../../src/stores/download'
-import { setToken, settings } from '../../src/stores/session'
-
-const CONTENT = new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8])
-
-function headResponse(size = CONTENT.length) {
-  return new Response(null, {
-    status: 200,
-    headers: {
-      'Content-Length': String(size),
-      'Accept-Ranges': 'bytes',
-      'Content-Disposition': 'attachment; filename="a.bin"',
-    },
-  })
-}
-
-function rangeResponse(start, end) {
-  return new Response(CONTENT.slice(start, end + 1), {
-    status: 206,
-    headers: {
-      'Content-Range': `bytes ${start}-${end}/${CONTENT.length}`,
-      'Content-Length': String(end - start + 1),
-    },
-  })
-}
-
-function rangeFetch() {
-  return vi.fn(async (url, options = {}) => {
-    if (options.method === 'HEAD') return headResponse()
-    const range = options.headers && options.headers.Range
-    const match = /bytes=(\d+)-(\d+)/.exec(range || '')
-    if (!match) throw new Error('missing range')
-    return rangeResponse(Number(match[1]), Number(match[2]))
-  })
-}
-
-beforeEach(() => {
-  setToken('admin')
-  browseState.bucket = 'demo'
-  settings.download.chunk_size = 4
-  settings.download.chunk_concurrency = 2
-  settings.download.request_timeout_seconds = 60
-  downloadProgress.visible = false
-  toastState.text = ''
-})
+import { downloadDir, downloadFile, downloadSelection } from '../../src/stores/download'
+import { setToken } from '../../src/stores/session'
 
 afterEach(() => {
-  vi.unstubAllGlobals()
   vi.restoreAllMocks()
-  if (Object.prototype.hasOwnProperty.call(window, 'showSaveFilePicker')) {
-    delete window.showSaveFilePicker
-  }
   setToken('')
-  downloadProgress.visible = false
 })
 
-describe('downloadFile', () => {
-  it('writes ordered Range chunks through the File System Access API', async () => {
-    const writes = []
-    const writable = {
-      write: vi.fn(async (chunk) => { writes.push(chunk) }),
-      close: vi.fn(async () => {}),
-      abort: vi.fn(async () => {}),
-    }
-    const handle = {
-      createWritable: vi.fn(async () => writable),
-      getFile: vi.fn(async () => new Blob([CONTENT])),
-      remove: vi.fn(async () => {}),
-    }
-    window.showSaveFilePicker = vi.fn(async () => handle)
-    vi.stubGlobal('fetch', rangeFetch())
-
-    await downloadFile('a.bin')
-
-    expect(handle.createWritable).toHaveBeenCalled()
-    expect(writable.close).toHaveBeenCalled()
-    expect(writes.map((write) => write.position)).toEqual([0, 4])
-    expect(writes.map((write) => write.data.byteLength)).toEqual([4, 4])
-    expect(downloadProgress.visible).toBe(false)
-    expect(toastState.text).toContain('下载完成')
+it('submits native downloads with the token only in the POST body', () => {
+  const forms = []
+  vi.spyOn(HTMLFormElement.prototype, 'submit').mockImplementation(function () {
+    expect(this.method).toBe('post')
+    expect(this.isConnected).toBe(true)
+    const data = new FormData(this)
+    expect(data.get('token')).toBe('secret')
+    expect(data.get('bucket')).toBe('demo')
+    forms.push([this.getAttribute('action'), data])
   })
-
-  it('falls back to native single-stream download when Range is not useful', async () => {
-    settings.download.chunk_size = 8 * 1024 * 1024
-    vi.stubGlobal('fetch', vi.fn(async () => headResponse()))
-    const clicks = []
-    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function click() {
-      clicks.push(this.href)
-    })
-
-    await downloadFile('a.bin')
-
-    expect(clicks).toHaveLength(1)
-    expect(clicks[0]).toContain('/api/objects/download?')
-    expect(clicks[0]).toContain('token=admin')
-    expect(toastState.text).toContain('已开始下载')
-    expect(downloadProgress.visible).toBe(false)
-  })
+  setToken('secret')
+  browseState.bucket = 'demo'
+  downloadFile('报告 & 1.txt')
+  downloadDir('资料/')
+  downloadSelection(['one', 'two'])
+  expect(forms.map(([url]) => url)).toEqual([
+    '/api/objects/download', '/api/objects/download-bulk', '/api/objects/download-selection',
+  ])
+  expect(forms[0][1].get('key')).toBe('报告 & 1.txt')
+  expect(forms[1][1].get('prefix')).toBe('资料')
+  expect(forms[2][1].getAll('keys')).toEqual(['one', 'two'])
+  expect(document.querySelector('form')).toBeNull()
 })

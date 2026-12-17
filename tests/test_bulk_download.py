@@ -544,7 +544,23 @@ def test_ui_markers(frontend_source):
     assert "downloadDirBtn" in frontend_source
     assert "downloadDir" in frontend_source
     assert "/api/objects/download-bulk" in frontend_source
-    assert "bulkDownloadUrl" in frontend_source
+    assert "/api/objects/download-selection" in frontend_source
+
+
+@pytest.mark.parametrize("endpoint,fields", [
+    ("/api/objects/download", {"key": "资料/报告.txt"}),
+    (BULK, {"prefix": "资料"}),
+])
+def test_browser_download(ctx, endpoint, fields):
+    c, _, _ = ctx
+    _up(c, "demo", "资料/报告.txt", b"report")
+    data = {"bucket": "demo", **fields}
+    assert c.post(endpoint, data=data).status_code == 401
+    limited = _token(c, "reader", scopes=["object:download"], buckets=["other"])
+    assert c.post(endpoint, data={**data, "token": limited}).status_code == 403
+    response = c.post(endpoint, data={**data, "token": ADMIN})
+    assert response.content == b"report"
+    assert "attachment" in response.headers["content-disposition"]
 
 
 # ===========================================================================

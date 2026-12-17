@@ -326,6 +326,24 @@ async def _download_dir_link(request: Request, bucket: str, key: str,
                         headers={"ETag": etag})
 
 
+@router.post("/download", response_class=Response, responses=FILE_DOWNLOAD_RESPONSES,
+             openapi_extra=TOKEN_SECURITY)
+async def download_form(request: Request, bucket: str = Form(...), key: str = Form(...),
+                        token: str = Form("")):
+    """浏览器原生文件下载，令牌可通过表单提交。"""
+    return await download(request, bucket, key, expires=None, sig=None, link=None, tk=None,
+                          token=extract_token(request) or token.strip())
+
+
+@router.post("/download-bulk", response_class=Response, responses=FILE_DOWNLOAD_RESPONSES,
+             openapi_extra=TOKEN_SECURITY)
+async def download_bulk_form(request: Request, bucket: str = Form(...), prefix: str = Form(""),
+                             token: str = Form("")):
+    """浏览器原生目录下载，令牌可通过表单提交。"""
+    actor = await require_principal(request, allow_form=True)
+    return await download_bulk(request, bucket, prefix, actor)
+
+
 @router.head("/download", include_in_schema=False)
 @router.get("/download", response_class=Response,
             responses={**FILE_DOWNLOAD_RESPONSES,

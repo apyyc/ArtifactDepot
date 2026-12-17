@@ -10,7 +10,6 @@
   <TabBar />
 
   <main>
-    <DownloadProgress />
     <BrowseView v-show="activeTab === 'browse'" />
     <LinksView v-show="activeTab === 'links'" />
     <TokensView v-show="activeTab === 'tokens'" />
@@ -29,7 +28,6 @@
 import { onMounted } from 'vue'
 
 import ConfirmDialog from './components/ConfirmDialog.vue'
-import DownloadProgress from './components/DownloadProgress.vue'
 import DropOverlay from './components/DropOverlay.vue'
 import PackageProgressDialog from './components/PackageProgressDialog.vue'
 import PresignDialog from './components/PresignDialog.vue'

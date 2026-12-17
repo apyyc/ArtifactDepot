@@ -20,11 +20,6 @@ const DEFAULT_UPLOAD = {
   file_concurrency: 3,
   request_timeout_seconds: 86400,
 }
-const DEFAULT_DOWNLOAD = {
-  chunk_size: 8 * 1024 * 1024,
-  chunk_concurrency: 4,
-  request_timeout_seconds: 3600,
-}
 const DEFAULT_UI = {
   file_page_size: 200,
   audit_page_size: 500,
@@ -37,7 +32,6 @@ const DEFAULT_PACKAGE = {
 
 export const settings = reactive({
   upload: { ...DEFAULT_UPLOAD },
-  download: { ...DEFAULT_DOWNLOAD },
   ui: { ...DEFAULT_UI },
   package: { ...DEFAULT_PACKAGE },
   token: { min_length: 5, max_length: 30 },
@@ -62,14 +56,6 @@ export function applyUploadSettings(upload = {}) {
 
 export function applyPublicSettings(data = {}) {
   applyUploadSettings(data.upload || {})
-
-  const download = data.download || {}
-  settings.download.chunk_size = pickNumber(download.chunk_size, DEFAULT_DOWNLOAD.chunk_size,
-    64 * 1024, 64 * 1024 * 1024)
-  settings.download.chunk_concurrency = pickNumber(download.chunk_concurrency,
-    DEFAULT_DOWNLOAD.chunk_concurrency, 1, 16)
-  settings.download.request_timeout_seconds = pickNumber(download.request_timeout_seconds,
-    DEFAULT_DOWNLOAD.request_timeout_seconds, 60, 7 * 24 * 3600)
 
   const ui = data.ui || {}
   settings.ui.file_page_size = pickNumber(ui.file_page_size, DEFAULT_UI.file_page_size, 10, 1000)
@@ -111,7 +97,6 @@ export async function loadPublicSettings() {
 
 export const DEFAULT_SETTINGS = {
   upload: DEFAULT_UPLOAD,
-  download: DEFAULT_DOWNLOAD,
   ui: DEFAULT_UI,
   package: DEFAULT_PACKAGE,
 }

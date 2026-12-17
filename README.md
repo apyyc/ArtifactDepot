@@ -40,14 +40,14 @@ ArtifactDepot 是一个基于 FastAPI 的对象存储式工件仓库（S3 风格
 | 存储模型 | S3 风格 `bucket` / `key` 扁平命名；`key` 含 `/` 时自动创建多级目录；`.warehouse.json` 保存对象元数据清单 |
 | 上传 | multipart 流式落盘，计算 SHA-256，受 `max_upload_mb` 限制；超过分片阈值的文件自动走分片上传（默认 8 MiB × 4 路并发） |
 | 断点续传 | 分片会话保存在目标目录 `.artifactdepot-uploads/<upload_id>/`，支持暂停、继续、失败重试与服务重启后续传，并按 TTL 自动清理 |
-| 下载 | 基于 `FileResponse` 的 Range 206；`HEAD` 探测元信息；ETag 优先取清单中的 SHA-256，无清单记录时回退为 `size-mtime`，配合 `If-None-Match` 返回 304；网页与客户端支持分块并发下载、进度、取消与完整性校验 |
+| 下载 | 基于 `FileResponse` 的 Range 206；`HEAD` 探测元信息；ETag 优先取清单中的 SHA-256，无清单记录时回退为 `size-mtime`，配合 `If-None-Match` 返回 304；网页使用浏览器原生下载，桌面客户端支持分块并发下载、进度、取消与完整性校验 |
 | 目录管理 | 新建目录、重命名与移动、删除（仅允许空目录）、批量删除目录内容（`files` / `all`，执行时需输入目录名确认） |
 | 一键下载目录 | 目录内只有 1 个可见文件且没有可见子目录时直接下载；其余非空情况（多文件或含子目录）流式打包 ZIP，不写临时文件 |
 | 签名链接 | 按时效（秒）、按次数（1 至上限）或永久；可作废；上下限由配置控制 |
 | 目录签名链接 | 目录行生成分享链接；后台打包到 `<目录>/.package/<link_id>/`（唯一文件直下 / 其他 ZIP），生成后立即返回链接并显示进度；链接失效自动删包，目录改名链接跟随、删除/清空目录自动作废 |
 | 身份与权限 | 管理员共享 token 拥有全部权限；用户 token 可从 23 个权限点与 9 种角色预设中组合，并可限定 bucket、路径前缀与过期时间 |
 | 审计与可观测 | 上传、下载、删除、建目录、改名、签名、Token 变更等操作写入 JSONL 审计（客户端 IP、UTC，配置可信代理时另记解析出的公网 IP）；提供 `/metrics`、`/health/live`、`/health/ready` 与 `X-Request-ID` |
-| 网页控制台 | 浏览、签名链接、Token 管理、审计、配置五个标签页；拖拽上传、上传队列暂停与继续、分块并发下载、批量删除、在线修改配置 |
+| 网页控制台 | 浏览、签名链接、Token 管理、审计、配置五个标签页；拖拽上传、上传队列暂停与继续、浏览器原生下载、批量删除、在线修改配置 |
 | 桌面客户端 | tkinter 桌面客户端（`artifactdepot_gui.py` 与 `artifactdepot_upload.py`），覆盖上传（分片、暂停、续传）与下载（分块并发、暂停、续传）及管理工作流；另提供仅上传的 CLI 模式 |
 | Token 管理 | 本地维护 token 注册表，按权限点生成、更新与移除 |
 | 部署 | 单镜像（Podman / Docker）与三卷分离（config、data、state）；构建脚本自动导出 tar，部署脚本配置自启 |
@@ -247,7 +247,7 @@ PYTHONPATH=src .venv/bin/python -m uvicorn artifactdepot.main:app --host 0.0.0.0
 2. 从授权列表选择 Bucket。令牌只保存在页面内存。通过 `/?token=<token>&bucket=<bucket>` 打开时，页面会验证权限后尝试进入指定 Bucket，并清除地址栏中的 token。
 3. 上传：选择文件或把文件拖拽到页面任意位置；大文件自动分片，可暂停、继续或在失败后续传。
 4. 管理：新建目录；删除文件或空目录；需要清空目录时使用「清空本目录文件」或「删除本目录全部内容」，先预览再输入目录名确认（bucket 根目录输入 bucket 名）。
-5. 下载：单个文件自动分块并发下载，可取消；「下载本目录」在仅有 1 个可见文件且没有子目录时直接下载，否则打包 ZIP。
+5. 下载：进度与取消由浏览器管理，网页通过 POST 表单向 /api/objects/download、/api/objects/download-bulk 和 /api/objects/download-selection 提交令牌；「下载本目录」在仅有 1 个可见文件且没有子目录时直接下载，否则打包 ZIP。
 6. 分享：为文件生成按时效、按次数或永久的签名链接；目录行也可生成目录打包链接（链接立即生成，后台打包完成后可下载，唯一文件直下 / 其他 ZIP）。
 7. 在「Token 管理」查询注册表。拥有 `token:update` 的操作者可通过「编辑权限」修改授权范围内其他令牌的权限点。
 8. 接口调试：`/docs`（Swagger UI）与 `/redoc`（ReDoc），文档原文可从 `/api/docs` 获取。
@@ -301,8 +301,8 @@ PYTHONPATH=src .venv/bin/python -m uvicorn artifactdepot.main:app --host 0.0.0.0
 | `upload.file_concurrency` | `3` | 网页端同时上传的文件数 |
 | `upload.request_timeout_seconds` | `86400` | 分片与合并请求超时（秒） |
 | `upload.session_ttl_seconds` / `session_idle_ttl_seconds` | `86400` / `86400` | 分片会话的绝对有效期与空闲清理阈值 |
-| `download.chunk_size_mb` / `chunk_concurrency` | `8` / `4` | 下载分片大小（MB）与并发数 |
-| `download.request_timeout_seconds` | `3600` | 单次分片下载请求超时（秒） |
+| `download.chunk_size_mb` / `chunk_concurrency` | `8` / `4` | 桌面客户端下载分片大小（MB）与并发数 |
+| `download.request_timeout_seconds` | `3600` | 桌面客户端单次分片下载请求超时（秒） |
 | `token.min_length` / `max_length` | `5` / `30` | 新建 token 的长度范围，自动生成时取最大长度 |
 
 完整字段与取值范围见 [docs/api_rules.md](docs/api_rules.md) 的配置项章节；具备 `config:write` 权限的令牌也可通过 `GET /api/config` 获取配置快照与字段来源。
@@ -335,7 +335,7 @@ PYTHONPATH=src .venv/bin/python -m uvicorn artifactdepot.main:app --host 0.0.0.0
 
 | 标签页 | 功能 |
 |---|---|
-| 浏览 | bucket 选择与目录导航、分页加载、拖拽上传、上传队列（暂停、继续、取消、断点续传）、单文件下载（分块并发、进度与速度、取消）、目录行下载、新建目录、删除与批量删除、文件/目录签名链接入口（目录打包显示进度） |
+| 浏览 | bucket 选择与目录导航、分页加载、拖拽上传、上传队列（暂停、继续、取消、断点续传）、浏览器原生文件下载、目录行下载、新建目录、删除与批量删除、文件/目录签名链接入口（目录打包显示进度） |
 | 签名链接 | 查看全部链接、复制、作废；目录链接显示「目录 ZIP」与打包状态（就绪/打包中/失败/失效） |
 | Token 管理 | 查看注册表、按权限点生成 token、更新与移除、重新加载配置 |
 | 审计 | 按 bucket、key、操作者、起始时间查询 |
@@ -447,7 +447,7 @@ PYTHONPATH=src .venv/bin/python -m pytest client/test_upload_resume.py client/te
 | 下载 | Range 与 206 / 416、HEAD 探测、ETag 与 304、分块并发、一键下载目录 |
 | 目录与删除 | 空目录删除、批量删除的预览与确认、隐藏目录保护 |
 | 可观测性与安全 | 健康检查、指标、请求 ID、CSP、路径穿越、令牌比较、审计轮转 |
-| 前端 | Vitest：格式化、scope 解析、上传/下载状态机、Token/配置/审计组件；pytest：构建入口 CSP、静态资源与旧入口移除 |
+| 前端 | Vitest：格式化、scope 解析、上传状态机和下载表单、Token/配置/审计组件；pytest：构建入口 CSP、静态资源与旧入口移除 |
 | 文档与界面 | 文档接口可用性、文档与界面不含 emoji |
 
 开发约定：
@@ -535,7 +535,7 @@ cd <ArtifactDepot 仓库目录>
 | 下载返回 416 | 请求区间越界，或下载期间对象被替换导致大小变化；重新 `HEAD` 探测后再下载 |
 | 打开目录签名链接返回 409「目录打包中」 | 后台还在扫描/打包；等进度完成后再打开。若打包失败，链接会自动作废，需重新生成（可在「签名链接」页查看状态） |
 | `.package` 是什么、能否删除 | 目录签名链接的成品目录（隐藏），由服务端管理；链接失效后自动清理，不要手工修改或依赖其内容 |
-| 网页下载没有分块并发 | 浏览器不支持 File System Access 且文件超过 1 GiB、服务端未返回 `Accept-Ranges` 或忽略 Range 时，会回退为原生单流下载，属于预期行为 |
+| 网页下载进度在哪里查看 | 打开浏览器下载列表查看进度或取消任务 |
 | 上传失败或断网后是否需要重传整个文件 | 不需要。分片会话与已上传分片保留在服务端，再次上传同一文件时只补缺失分片；超过 `upload.session_ttl_seconds` 后会话被清理 |
 | 如何查看另一台电脑的上传进度 | 连接同一服务并使用同一令牌。浏览页在前台每 8 秒刷新「未完成的上传」，显示服务端已收到的分片进度 |
 | 网页刷新后如何续传 | 浏览器无法恢复文件对象；重新选择同一文件，或在「未完成的上传」中点击「继续上传」，按 `bucket/key/size` 找回会话 |

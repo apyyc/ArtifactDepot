@@ -550,29 +550,6 @@ button.danger-solid:disabled {
   }
 }
 
-#downloadProgress {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 12px;
-  align-items: center;
-  padding: 8px 12px;
-}
-
-#downloadProgress .dl-name {
-  margin-bottom: 4px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-#downloadProgress .dl-bar {
-  height: 6px;
-}
-
-#downloadProgress .dl-stat {
-  margin-top: 4px;
-}
-
 .dl-name {
   font-size: 13px;
   color: #303133;
