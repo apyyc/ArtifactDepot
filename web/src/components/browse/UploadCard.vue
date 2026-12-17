@@ -16,7 +16,7 @@
       <label>来源<input v-model="source" placeholder="可选，来源链接或说明" /></label>
       <label>备注<input v-model="note" placeholder="可选，一句话备注" /></label>
       <div class="upload-submit">
-        <label>并发数
+        <label>文件并发数
           <select v-model.number="concurrency">
             <option v-for="value in concurrencyOptions" :key="value" :value="value">{{ value }}</option>
           </select>
@@ -41,9 +41,9 @@
     <div v-if="canUpload" class="muted">可多选文件，也可以拖到页面任意位置开始上传。</div>
     <details class="upload-help muted">
       <summary>上传、续传与下载说明</summary>
-      <p>大文件自动分片。暂停在当前分片完成后生效，继续上传时只补缺失的分片。</p>
+      <p>文件并发数控制同时上传的文件数量。大文件按服务端设置分片并发上传。暂停在当前分片完成后生效，继续上传时只补缺失的分片。</p>
       <p>页面刷新后，可在未完成的任务中重新选择同一文件续传。取消上传会删除服务端已收到的分片。</p>
-      <p>大文件下载自动分块，可从进度弹窗取消。支持「另存为」的浏览器会边下边写盘，其余浏览器会在内存组装后保存。</p>
+      <p>下载由浏览器接管，可在浏览器的下载列表中查看进度或取消。网页不会主动分片下载。</p>
     </details>
 
     <UploadQueue />
