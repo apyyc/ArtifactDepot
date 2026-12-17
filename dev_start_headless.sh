@@ -5,20 +5,21 @@
 
 # ============================================================
 # ArtifactDepot 开发环境一键启动脚本（无图形 / SSH 版）
-# 后台运行数据仓库服务，日志写到 logs/ 目录
+# 后台运行 FastAPI 和 Vite（npm run dev），日志写到 logs/ 目录
 #
 #  服务           命令                                                          端口    日志文件
 #  ArtifactDepot  <项目本地 venv>/python -m uvicorn artifactdepot.main:app      8004    logs/artifactdepot.log
+#  Vite           npm run dev（在 web/ 下）                                    5173 起 logs/vite.log
 #
 # 用法：
 #   ./dev_start_headless.sh            # 后台启动
-#   ./dev_start_headless.sh check      # 检查本地 Python 环境（解释器/依赖/是否 venv）
+#   ./dev_start_headless.sh check      # 检查 Python 和前端依赖
 #   ./dev_start_headless.sh status     # 查看是否在跑
 #   ./dev_start_headless.sh tail       # 跟踪日志（Ctrl+C 退出）
 #   ./dev_start_headless.sh logs       # 查看日志文件列表
 #   ./dev_start_headless.sh stop       # 停止
 #
-# 依赖：bash + 项目本地 venv（推荐用 uv 创建）：
+# 依赖：bash、Node.js（先执行 npm ci --prefix web）和 Python（推荐用 uv 创建 venv）：
 #   cd /home/apyyc/work/ArtifactDepot
 #   .tools/uv venv .venv --python /usr/bin/python3.13
 #   .tools/uv pip install --python .venv/bin/python -r ArtifactDepot/requirements.txt
@@ -32,7 +33,7 @@ LOGDIR="${ROOT}/logs"
 mkdir -p "$LOGDIR"
 
 # ---------- 服务配置 ----------
-SERVICE_DIR="${ROOT}"
+WEB_DIR="${ROOT}/web"
 HOST_PORT="${AD_PORT:-8004}"           # 服务端口（可用 AD_PORT 环境变量覆盖）
 CONFIG_FILE="${ARTIFACT_DEPOT_CONFIG:-${ROOT}/src/artifactdepot/config/config.json}"
 
@@ -88,9 +89,11 @@ except Exception as exc:  # noqa: BLE001
 print(f"sys.executable: {sys.executable}")
 print(f"版本: Python {sys.version.split()[0]}, fastapi {fastapi.__version__}, uvicorn {uvicorn.__version__}")
 PY
+  if ! command -v npm >/dev/null || [ ! -x "${WEB_DIR}/node_modules/.bin/vite" ]; then
+    echo "ERROR: 请安装 Node.js 和 npm，并在项目根目录执行 npm ci --prefix web"
+    return 1
+  fi
 }
-# 直接以源码模式启动（不再依赖 scripts/start.sh；PYTHONPATH 指向 src）
-START_CMD="env PYTHONPATH=src ARTIFACT_DEPOT_CONFIG=${CONFIG_FILE} ${PYTHON_BIN} -m uvicorn artifactdepot.main:app --host 0.0.0.0 --port ${HOST_PORT}"
 
 # ---------- 当前主机 IP（打印服务地址用） ----------
 HOST_IP="$(hostname -I 2>/dev/null | awk '{print $1}')"
@@ -99,64 +102,80 @@ HOST_IP="$(hostname -I 2>/dev/null | awk '{print $1}')"
 # 记录后台进程 PID 的文件
 PIDFILE="${LOGDIR}/.dev_pids"
 
-# ---------- PID 记录 ----------
-SERVICED_PID=""
-write_pid() { SERVICED_PID="$1"; }
-save_pid() { echo "$SERVICED_PID" > "$PIDFILE"; }
-load_pid() { SERVICED_PID="$(cat "$PIDFILE" 2>/dev/null || echo "")"; }
-
-# ---------- 后台启动服务 ----------
-start_one() {
-  echo "  - 启动 artifactdepot : $START_CMD"
-  # 直接在主 shell 后台启动 + disown 脱离任务表 + stdin 脱离，避免脚本在后台服务上 do_wait 挂住不退出
-  cd "$SERVICE_DIR" || exit 1
-  nohup bash -c "$START_CMD" > "${LOGDIR}/artifactdepot.log" 2>&1 < /dev/null &
-  echo $! > "${LOGDIR}/.pid_dw"
-  disown
-  write_pid "$(cat "${LOGDIR}/.pid_dw" 2>/dev/null)"
-  rm -f "${LOGDIR}/.pid_dw"
-}
-
-# ---------- 停止服务 ----------
-stop_one() {
-  local pid="${SERVICED_PID:-}"
-  if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
-    echo "  ⏹  停止 artifactdepot (PID $pid) ..."
-    kill "$pid" 2>/dev/null || true
-  else
-    echo "  ⏹  artifactdepot 未在运行"
+load_pids() {
+  BACKEND_PID=""
+  WEB_PID=""
+  if [ -f "$PIDFILE" ]; then
+    { read -r BACKEND_PID; read -r WEB_PID; } < "$PIDFILE" || true
   fi
 }
 
-# ---------- 端口预检：被占用则清理 ----------
-check_and_free_port() {
-  local port="$1"
-  if ss -tlnp 2>/dev/null | grep -q ":${port}\b"; then
-    echo "  WARN: 端口 ${port} 被占用，清理旧进程 ..."
-    fuser -k "${port}/tcp" 2>/dev/null || pkill -f "uvicorn artifactdepot.main" 2>/dev/null || true
-    sleep 1
-    if ss -tlnp 2>/dev/null | grep -q ":${port}\b"; then
-      echo "  ERROR: 端口 ${port} 仍被占用，可能需要 sudo 清理：sudo fuser -k ${port}/tcp"
+stop_services() {
+  local attempt
+  load_pids
+  # npm 通过子进程启动 Vite，停止整个前端进程组。
+  if [ -n "$WEB_PID" ]; then
+    kill -- "-$WEB_PID" 2>/dev/null || true
+  fi
+  if [ -n "$BACKEND_PID" ]; then
+    kill "$BACKEND_PID" 2>/dev/null || true
+  fi
+  for ((attempt = 0; attempt < 50; attempt++)); do
+    if ! kill -0 "$BACKEND_PID" 2>/dev/null && ! kill -0 -- "-$WEB_PID" 2>/dev/null; then
+      rm -f "$PIDFILE"
+      return
     fi
-  fi
+    sleep 0.1
+  done
+  echo "ERROR: 服务尚未退出，请查看 logs/ 后重试"
+  return 1
 }
 
-# ---------- 启动（供 start / restart 复用） ----------
+web_port() {
+  sed -nE 's/.*Local: +http:\/\/[^:]+:([0-9]+)\/.*/\1/p' "${LOGDIR}/vite.log" 2>/dev/null | tail -n 1
+}
+
+# ---------- 启动 ----------
 do_start() {
+  local port="" attempt
   echo "项目根目录: $ROOT"
   echo "日志目录:   $LOGDIR"
   echo ""
   echo "后台启动数据仓库 ..."
   check_env || { echo "ERROR: 本地环境检查未通过，启动中止"; exit 1; }
 
-  # 先停旧进程 + 端口预检
-  load_pid
-  stop_one
-  sleep 1
-  check_and_free_port "$HOST_PORT"
+  stop_services || exit 1
+  if [ -n "$(ss -Hltn "sport = :$HOST_PORT")" ]; then
+    echo "ERROR: 后端端口 $HOST_PORT 被占用"
+    exit 1
+  fi
 
-  start_one
-  save_pid
+  cd "$ROOT" || exit 1
+  nohup setsid env PYTHONPATH=src ARTIFACT_DEPOT_CONFIG="$CONFIG_FILE" \
+    "$PYTHON_BIN" -m uvicorn artifactdepot.main:app --host 0.0.0.0 --port "$HOST_PORT" \
+    > "${LOGDIR}/artifactdepot.log" 2>&1 < /dev/null &
+  BACKEND_PID=$!
+  nohup setsid env NO_COLOR=1 ARTIFACT_DEPOT_BACKEND="http://127.0.0.1:$HOST_PORT" \
+    npm --prefix "$WEB_DIR" run dev -- --host 0.0.0.0 \
+    > "${LOGDIR}/vite.log" 2>&1 < /dev/null &
+  WEB_PID=$!
+  printf '%s\n' "$BACKEND_PID" "$WEB_PID" > "$PIDFILE"
+
+  for ((attempt = 0; attempt < 100; attempt++)); do
+    if ! kill -0 "$BACKEND_PID" "$WEB_PID" 2>/dev/null; then
+      break
+    fi
+    port="$(web_port)"
+    if [ -n "$port" ] && curl -fsS -m 1 "http://127.0.0.1:${HOST_PORT}/health" >/dev/null 2>&1; then
+      break
+    fi
+    sleep 0.1
+  done
+  if [ -z "$port" ] || [ "$attempt" -eq 100 ] || ! kill -0 "$BACKEND_PID" "$WEB_PID" 2>/dev/null; then
+    stop_services
+    echo "ERROR: 启动失败，请查看 logs/artifactdepot.log 和 logs/vite.log"
+    exit 1
+  fi
 
   echo ""
   echo "OK: 已后台启动。"
@@ -166,22 +185,12 @@ do_start() {
   echo "   重启:      ./dev_start_headless.sh restart"
   echo ""
   echo "   服务地址:"
-  echo "     网页浏览     http://${HOST_IP}:${HOST_PORT}/"
+  echo "     网页浏览     http://${HOST_IP}:${port}/"
   echo "     Swagger 文档 http://${HOST_IP}:${HOST_PORT}/docs"
   echo "     健康检查     http://${HOST_IP}:${HOST_PORT}/health"
   echo ""
   echo "   提示: 若写入 401，在 config/.env 或 ARTIFACT_DEPOT_ACCESS_TOKEN 中设置管理员令牌，"
   echo "         或在成员列表查用户 token 后填写"
-}
-
-# ---------- 停止（供 stop / restart 复用） ----------
-do_stop() {
-  echo "停止数据仓库 ..."
-  load_pid
-  stop_one
-  pkill -f "uvicorn artifactdepot.main" 2>/dev/null && echo "  ⏹  清理残留 uvicorn 进程" || true
-  rm -f "$PIDFILE"
-  echo "OK: 已停止"
 }
 
 # ---------- 主逻辑 ----------
@@ -192,7 +201,8 @@ case "$CMD" in
     ;;
 
   stop)
-    do_stop
+    stop_services || exit 1
+    echo "OK: 已停止"
     ;;
 
   check)
@@ -202,18 +212,15 @@ case "$CMD" in
 
   restart)
     echo "重启数据仓库 ..."
-    do_stop
-    sleep 1
     do_start
     ;;
 
   status)
     echo "服务状态："
     echo "  Python: $PYTHON_BIN"
-    load_pid
-    pid="${SERVICED_PID:-}"
-    if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
-      echo "  OK: artifactdepot  运行中 (PID $pid)"
+    load_pids
+    if [ -n "$BACKEND_PID" ] && kill -0 "$BACKEND_PID" 2>/dev/null; then
+      echo "  OK: artifactdepot  运行中 (PID $BACKEND_PID)"
     else
       if curl -s -m 2 "http://127.0.0.1:${HOST_PORT}/health" >/dev/null 2>&1; then
         echo "  OK: artifactdepot  运行中（端口响应）"
@@ -224,6 +231,12 @@ case "$CMD" in
           echo "  WARN: artifactdepot  未检测到 PID（可能已退出，看日志）"
         fi
       fi
+    fi
+    port="$(web_port)"
+    if [ -n "$WEB_PID" ] && kill -0 -- "-$WEB_PID" 2>/dev/null && [ -n "$port" ]; then
+      echo "  OK: Vite  运行中 http://${HOST_IP}:${port}/"
+    else
+      echo "  WARN: Vite  未在运行（见 logs/vite.log）"
     fi
     echo ""
     echo "   查看日志: ./dev_start_headless.sh logs"
@@ -236,7 +249,7 @@ case "$CMD" in
 
   tail)
     echo "跟踪数据仓库日志（Ctrl+C 退出）..."
-    tail -f "${LOGDIR}/artifactdepot.log" 2>/dev/null || echo "  （暂无日志）"
+    tail -f "${LOGDIR}/artifactdepot.log" "${LOGDIR}/vite.log" 2>/dev/null || echo "  （暂无日志）"
     ;;
 
   *)

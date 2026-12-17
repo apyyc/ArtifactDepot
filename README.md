@@ -111,7 +111,7 @@ ArtifactDepot/
 ├── requirements.txt                        # 运行依赖（精确锁定）
 ├── build_image.sh / build_image.conf       # 构建镜像并导出 tar
 ├── deploy_container.sh                     # 部署容器并配置自启
-├── dev_start_headless.sh                   # 本地后台启动（开发调试）
+├── dev_start_headless.sh                   # 后台启动 FastAPI 和 Vite（开发调试）
 ├── check_ad_sync.sh                        # 生产环境诊断
 ├── sync_artifacts.sh / sync_artifacts.conf # 通用 rsync 产物同步工具
 ├── docs/
@@ -142,7 +142,7 @@ ArtifactDepot/
 | Node.js | 22 及以上，仅本地构建/开发前端需要；运行时镜像不包含 Node |
 | 运行依赖 | 见 [requirements.txt](requirements.txt)，与镜像内安装版本一致 |
 | 容器运行时 | Podman 或 Docker（仅构建与容器部署需要） |
-| 端口与网络 | 默认监听 `0.0.0.0:8004`；容器部署默认使用 host 网络 |
+| 端口与网络 | 后端默认监听 `0.0.0.0:8004`；本地开发网页默认使用 `5173`；容器部署默认使用 host 网络 |
 | 磁盘 | `depot_dir` 与 `meta_dir` 所在卷需容纳全部产物；分片上传的临时会话与业务文件同卷 |
 
 ## 安装
@@ -158,19 +158,18 @@ python3 -m venv .venv
 - [requirements.txt](requirements.txt) 只包含运行依赖；运行测试需要另行安装 pytest。
 - [dev_start_headless.sh](dev_start_headless.sh) 按 `AD_PYTHON`、项目 `.venv`、上级与上上级目录的 `.venv`、`python3` 的顺序选择解释器，系统环境已具备依赖时可直接启动。
 
-### 前端构建（本地）
+### 前端构建（用于验证后端静态页面）
 
-前端源码在 [web/](web)，运行时只使用构建产物 `src/artifactdepot/resources/static/ui/`（不入 git）。源码模式启动服务前先构建：
+前端源码在 [web/](web)。如需从 FastAPI 的网页入口验证部署用的静态页面，可将前端构建到 `src/artifactdepot/resources/static/ui/`（不入 git）：
 
 ```bash
 ./scripts/build_web.sh              # node_modules 缺失时自动 npm ci
 ./scripts/build_web.sh --clean-install
 ```
 
-- 前端开发：先启动后端（`./dev_start_headless.sh start`），再执行 `cd web && npm ci && npm run dev`，访问 `http://127.0.0.1:5173/`；Vite 会把 `/api`、`/d`、`/docs`、`/redoc` 代理到 8004。
 - 前端测试：`cd web && npm test`（Vitest）。
 - Docker 构建由 [Dockerfile](Dockerfile) 的 Node 阶段自动完成，不需要本地预构建；npm 源可通过 `NPM_REGISTRY` 构建参数覆盖。
-- 未构建前端时，`/` 返回 503 并提示运行 `scripts/build_web.sh`；依赖构建产物的 pytest 用例会自动跳过。
+- 未构建前端时，FastAPI 的 `/` 返回 503；依赖构建产物的 pytest 用例会自动跳过。
 
 ### 构建镜像
 
@@ -205,21 +204,17 @@ docker load -i ../podman/artifactdepot-<版本>.tar
 ### 本地启动
 
 ```bash
-./dev_start_headless.sh check    # 检查解释器与运行依赖
-./dev_start_headless.sh start    # 后台启动，日志写入 logs/artifactdepot.log
+npm ci --prefix web              # 首次使用或前端依赖变更后执行
+./dev_start_headless.sh check    # 检查 Python 和前端依赖
+./dev_start_headless.sh start    # 后台启动 FastAPI 和 npm run dev
 ./dev_start_headless.sh status   # 查看运行状态
-./dev_start_headless.sh tail     # 跟踪日志
-./dev_start_headless.sh stop     # 停止服务
+./dev_start_headless.sh tail     # 跟踪后端和前端日志
+./dev_start_headless.sh stop     # 停止前后端
 ```
 
-- 端口默认 8004，可用 `AD_PORT` 覆盖；解释器可用 `AD_PYTHON` 指定。
-- 等价的前台命令：
-
-```bash
-PYTHONPATH=src .venv/bin/python -m uvicorn artifactdepot.main:app --host 0.0.0.0 --port 8004
-```
-
-启动后访问 `http://<主机>:8004/`。
+- 打开启动输出中的“网页浏览”地址。本机默认访问 `http://127.0.0.1:5173/`，端口已被占用时 Vite 会使用下一个空闲端口。保存前端源码后页面会自动更新，启动开发环境无需构建。
+- Vite 将 API、下载链接和接口文档请求代理到 FastAPI。后端默认使用 8004，可用 `AD_PORT` 覆盖，解释器可用 `AD_PYTHON` 指定。
+- 后端和前端日志分别写入 `logs/artifactdepot.log` 和 `logs/vite.log`。执行 `./dev_start_headless.sh restart` 可重启前后端。
 
 ### 容器部署
 
