@@ -24,6 +24,8 @@ it('opens a newly created bucket and clears it after confirmed deletion', async 
   setToken('admin')
   await loadBuckets()
   const wrapper = mount(BucketBar)
+  expect(wrapper.get('.access-input').findAll('button').map((button) => button.text())).toEqual(['显示 Token', '新建桶', '删除桶'])
+  expect(wrapper.get('button.danger').element.disabled).toBe(true)
   await wrapper.findAll('button').find((b) => b.text() === '新建桶').trigger('click')
   await wrapper.get('#newBucket').setValue('demo')
   await wrapper.get('form').trigger('submit')

@@ -10,6 +10,11 @@
         <button class="ghost" type="button" aria-controls="upToken" :aria-pressed="showToken" @click="showToken = !showToken">
           {{ showToken ? '隐藏 Token' : '显示 Token' }}
         </button>
+        <button v-if="allowed && can('bucket:create')" type="button" :disabled="busy"
+          @click="creating = true">新建桶</button>
+        <button v-if="allowed && can('bucket:delete') && !allowedPrefixes.length"
+          class="danger" type="button" :disabled="busy || !browseState.bucket"
+          @click="changeBucket(true)">删除桶</button>
       </div>
     </div>
 
@@ -25,13 +30,6 @@
         <option value="" disabled>{{ bucketPrompt }}</option>
         <option v-for="name in browseState.buckets" :key="name" :value="name">{{ name }}</option>
       </select>
-      <div class="access-input">
-        <button v-if="can('bucket:create')" type="button" :disabled="busy"
-          @click="creating = true">新建桶</button>
-        <button v-if="can('bucket:delete') && !allowedPrefixes.length"
-          class="danger" type="button" :disabled="busy || !browseState.bucket"
-          @click="changeBucket(true)">删除桶</button>
-      </div>
     </div>
 
     <div v-if="allowed && creating" class="modal-mask" @keydown.esc="creating = false">
@@ -158,6 +156,7 @@ const allowed = useTabAccess('browse', ['bucket:list'], () => {
 
 .access-field {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   align-content: start;
   gap: 6px;
   min-width: 0;
@@ -170,11 +169,17 @@ const allowed = useTabAccess('browse', ['bucket:list'], () => {
 
 .access-input {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
 }
 
-.access-input input {
-  flex: 1;
+.access-input :deep([role="status"]) {
+  order: 1;
+  flex-basis: 100%;
+}
+
+.access-input :deep(input) {
+  flex: 1 1 170px;
   min-width: 0;
 }
 
@@ -182,7 +187,7 @@ const allowed = useTabAccess('browse', ['bucket:list'], () => {
   white-space: nowrap;
 }
 
-.access-field input,
+.access-field :deep(input),
 .access-field button,
 .access-field select {
   box-sizing: border-box;
@@ -206,9 +211,20 @@ const allowed = useTabAccess('browse', ['bucket:list'], () => {
   font-size: 13px;
 }
 
-@media (max-width: 600px) {
+@media (max-width: 780px) {
   .browse-access {
     grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 490px) {
+  .access-input :deep(input) {
+    flex-basis: 100%;
+  }
+
+  .access-input button {
+    flex: 1;
+    padding-inline: 8px;
   }
 }
 </style>
