@@ -4,7 +4,7 @@
 <template>
   <div class="card" id="dropZoneCard">
     <h3 class="card-title">上传文件</h3>
-    <div class="row">
+    <div class="upload-fields">
       <input
         id="upFile"
         ref="fileInput"
@@ -13,10 +13,10 @@
         :disabled="!canUpload"
         @change="onFilesPicked"
       />
-      <label>来源: <input v-model="source" placeholder="可选，来源链接或说明" style="width:200px;" /></label>
-      <label>备注: <input v-model="note" placeholder="可选，一句话备注" style="width:180px;" /></label>
+      <label>来源<input v-model="source" placeholder="可选，来源链接或说明" /></label>
+      <label>备注<input v-model="note" placeholder="可选，一句话备注" /></label>
       <div class="upload-submit">
-        <label>并发数:
+        <label>并发数
           <select v-model.number="concurrency">
             <option v-for="value in concurrencyOptions" :key="value" :value="value">{{ value }}</option>
           </select>
@@ -212,15 +212,58 @@ function onCancelRequest(uploadId) {
 </script>
 
 <style scoped>
-#upFile {
-  box-sizing: border-box;
-  width: min(230px, 100%);
+.upload-fields {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr auto;
+  gap: 12px;
+  margin-bottom: 8px;
 }
 
+.upload-fields label,
 .upload-submit {
   display: flex;
   align-items: center;
   gap: 8px;
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.upload-fields input,
+.upload-fields select,
+.upload-fields button {
+  box-sizing: border-box;
+  height: 38px;
+}
+
+.upload-fields input {
+  width: 100%;
+  min-width: 0;
+}
+
+.upload-fields select {
+  background: #fff;
+}
+
+.upload-fields button:disabled {
+  background: #a0cfff;
+  border-color: #a0cfff;
+  cursor: not-allowed;
+}
+
+@media (max-width: 820px) {
+  .upload-fields {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .upload-submit {
+    justify-content: space-between;
+  }
+}
+
+@media (max-width: 520px) {
+  .upload-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 .upload-target {
