@@ -25,6 +25,7 @@ export const tokensState = reactive({
   bucketText: '',
   prefixText: '',
   user: '',
+  customToken: '',
   role: 'user',
   expires: '',
   description: '',
@@ -45,6 +46,9 @@ watch(currentToken, () => {
   registryShowsPlain = false
   tokensState.loading = false
   tokensState.reveal = false
+  tokensState.customToken = ''
+  tokensState.resultToken = ''
+  tokensState.resultVisible = false
   tokensState.tokens = []
   tokensState.expanded = []
   tokensState.grantableScopes = []
@@ -272,6 +276,7 @@ export async function generateToken() {
     toast('请先填写管理员令牌', false)
     return
   }
+  const customToken = tokensState.customToken.trim()
   const user = tokensState.user.trim()
   if (!user) {
     toast('请填写用户名', false)
@@ -306,6 +311,8 @@ export async function generateToken() {
       token,
       body: {
         user,
+        token: customToken,
+        create_only: true,
         role,
         scopes,
         allow_buckets: buckets,
@@ -315,6 +322,8 @@ export async function generateToken() {
       },
     })
     const data = (response && response.data) || {}
+    if (token !== currentToken()) return
+    tokensState.customToken = ''
     tokensState.resultToken = data.token || ''
     tokensState.resultVisible = true
     tokensState.scopeInfo = '生效范围：' + fmtScopeRange({

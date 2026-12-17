@@ -316,6 +316,7 @@ async def list_tokens(request: Request,
 class TokenEntry(BaseModel):
     user: str
     token: str = ""                       # 留空则服务端生成
+    create_only: bool = False
     role: str = ""                        # viewer/downloader/uploader/publisher/operator/auditor/user/custom
     scopes: Optional[List[str]] = None    # 勾选的接口权限点；显式传入则以此为准
     allow_buckets: Optional[List[str]] = None
@@ -324,7 +325,7 @@ class TokenEntry(BaseModel):
     description: str = ""
 
 
-@router.post("/api/tokens", responses=responses(schema.Result[schema.TokenRecord], 400, 401, 403),
+@router.post("/api/tokens", responses=responses(schema.Result[schema.TokenRecord], 400, 401, 403, 409),
              openapi_extra=TOKEN_SECURITY)
 async def add_token_entry(body: TokenEntry, request: Request,
                           actor: Principal = Depends(require_scope("token:write"))):
@@ -333,6 +334,7 @@ async def add_token_entry(body: TokenEntry, request: Request,
     - `scopes` 为「逐接口勾选」结果；不传则用 `role` 预设
     - `token` 留空由服务端生成，响应一次性返回明文
     - **防提权**：非共享 token 不能创建出「scope / bucket / 前缀范围超出自己」的 token（403）
+    - 传入 create_only=true 时只允许新建，重复返回 409，保留原记录。
     - **覆写既有 token = 更新**：显式传入的 `token` 若已在注册表中，按 `PUT` 的**合并语义**
       处理（未传字段一律保留），并复用同一套防提权/范围校验与 `token_update` 审计。
       这样不会因为「重新登记一次」就把资源范围静默放宽为全部 bucket、或把
@@ -353,6 +355,9 @@ def _add_token_entry(body: TokenEntry, request: Request, actor: Principal):
         raise HTTPException(403, detail="管理员令牌由环境配置管理")
     raw_existing = storage._read_tokens_raw() if existing_token else {}
     overwriting = bool(existing_token) and existing_token in raw_existing
+
+    if body.create_only and overwriting:
+        raise HTTPException(409, detail="Token 已存在，请更换或留空自动生成")
 
     # 覆写（非 legacy）→ 完全走 PUT 的合并语义：未传字段保留、目标/结果双向防提权、
     # 范围自洽与前缀规范化、审计记 token_update。

@@ -157,7 +157,8 @@ describe('tokens store', () => {
     expect(String(fetchMock.mock.calls[1][0])).toContain('reveal=true')
   })
 
-  it('generates a token with the submitted resource scope', async () => {
+  it.each(['', 'fixed-value'])('creates a scoped token with optional input %s', async (customToken) => {
+    tokensState.customToken = customToken
     tokensState.user = 'tester'
     tokensState.role = 'custom'
     tokensState.scopes = ['object:list']
@@ -169,6 +170,7 @@ describe('tokens store', () => {
 
     await generateToken()
 
+    expect(tokensState.customToken).toBe('')
     expect(tokensState.resultToken).toBe('new-token')
     expect(tokensState.resultVisible).toBe(true)
     expect(tokensState.scopeInfo).toContain('bucket=demo')
@@ -177,6 +179,8 @@ describe('tokens store', () => {
     })
     expect(JSON.parse(postCall[1].body)).toMatchObject({
       user: 'tester',
+      token: customToken,
+      create_only: true,
       role: 'custom',
       scopes: ['object:list'],
       allow_buckets: ['demo'],

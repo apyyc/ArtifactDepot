@@ -129,7 +129,7 @@
     </dialog>
 
     <div class="card">
-      <h3 class="card-title">生成本轮 Token（逐接口勾选）</h3>
+      <h3 class="card-title">创建 Token（逐接口勾选）</h3>
       <div class="row">
         <label>用户名:</label>
         <input v-model="tokensState.user" placeholder="如 zhangsan / 处理端-8" style="width:180px;" />
@@ -143,6 +143,16 @@
         <input v-model="tokensState.expires" placeholder="留空=永久；如 2026-12-31" style="width:160px;" />
         <label>说明:</label>
         <input v-model="tokensState.description" placeholder="用途备注（可选）" style="width:200px;" />
+      </div>
+
+      <div class="row">
+        <label for="customToken">自定义 Token</label>
+        <input id="customToken" v-model="tokensState.customToken" :type="showCustom ? 'text' : 'password'"
+          :disabled="tokensState.generating" autocomplete="new-password" placeholder="留空自动生成" />
+        <button type="button" class="ghost" :aria-pressed="showCustom" @click="showCustom = !showCustom">
+          {{ showCustom ? '隐藏' : '显示' }}
+        </button>
+        <span class="muted">{{ settings.token.min_length }}–{{ settings.token.max_length }} 个字符，已有 Token 不能重复创建。</span>
       </div>
 
       <div class="row">
@@ -244,9 +254,9 @@
 
       <div class="row" style="margin-top:12px;">
         <button type="button" :disabled="tokensState.generating" @click="generateToken">
-          {{ tokensState.generating ? '生成中…' : '生成本轮 Token' }}
+          {{ tokensState.generating ? '生成中…' : '创建 Token' }}
         </button>
-        <span class="muted">Token 由服务端生成（长度受 config.token.max_length 控制），仅生成后展示一次，请立即复制保存。</span>
+        <span class="muted">留空时由服务端自动生成，请在创建后复制保存。</span>
       </div>
 
       <div v-if="tokensState.resultVisible" id="tkResultRow" class="row" style="margin-top:8px;">
@@ -273,7 +283,7 @@ import { computed, nextTick, ref, watch } from 'vue'
 
 import TokenField from '../components/TokenField.vue'
 import { activeTab } from '../stores/ui'
-import { currentToken, publicCatalog } from '../stores/session'
+import { currentToken, publicCatalog, settings } from '../stores/session'
 import {
   applyRolePreset,
   catalogGroups,
@@ -343,6 +353,10 @@ function closeScopeEditor() {
   editingRecord.value = null
 }
 
+const showCustom = ref(false)
+watch(() => tokensState.customToken, (value) => {
+  if (!value) showCustom.value = false
+})
 watch(currentToken, closeScopeEditor)
 
 let catalogInitialized = false

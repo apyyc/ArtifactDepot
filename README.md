@@ -249,7 +249,7 @@ PYTHONPATH=src .venv/bin/python -m uvicorn artifactdepot.main:app --host 0.0.0.0
 4. 管理：新建目录；删除文件或空目录；需要清空目录时使用「清空本目录文件」或「删除本目录全部内容」，先预览再输入目录名确认（bucket 根目录输入 bucket 名）。
 5. 下载：进度与取消由浏览器管理，网页通过 POST 表单向 /api/objects/download、/api/objects/download-bulk 和 /api/objects/download-selection 提交令牌；「下载本目录」在仅有 1 个可见文件且没有子目录时直接下载，否则打包 ZIP。
 6. 分享：为文件生成按时效、按次数或永久的签名链接；目录行也可生成目录打包链接（链接立即生成，后台打包完成后可下载，唯一文件直下 / 其他 ZIP）。
-7. 在「Token 管理」查询注册表。拥有 `token:update` 的操作者可通过「编辑权限」修改授权范围内其他令牌的权限点。
+7. 在「Token 管理」创建 Token 时可手填或留空自动生成，长度沿用 token.min_length 和 token.max_length。网页调用 POST /api/tokens 时传入 create_only=true，重复返回 409，不修改原记录。旧客户端省略该字段时沿用原登记逻辑。拥有 `token:update` 的操作者可通过「编辑权限」修改授权范围内其他令牌的权限点。
 8. 接口调试：`/docs`（Swagger UI）与 `/redoc`（ReDoc），文档原文可从 `/api/docs` 获取。
 9. 桌面客户端：`cd client && ./run.sh`，用法见 [client/README.md](client/README.md)。
 
