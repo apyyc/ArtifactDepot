@@ -192,8 +192,8 @@ def test_public_contract_counts_unchanged(ctx):
     """内部接口不进 OpenAPI、不新增权限点：权限目录 23 条、OpenAPI 操作 35 条。"""
     c = ctx
     d = c.get("/api/auth/permissions").json()["data"]
-    assert len(d["permissions"]) == 23
+    assert len(d["permissions"]) == 24
     spec = c.get("/openapi.json").json()
     ops = {(m.upper(), p) for p, item in spec["paths"].items() for m in item}
-    assert len(ops) == 35
+    assert len(ops) == 38
     assert "/api/objects/uploads" not in spec["paths"]

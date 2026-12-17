@@ -220,13 +220,25 @@ class CreateBucketRequest(BaseModel):
 async def create_bucket(body: CreateBucketRequest, request: Request,
                         actor: Principal = Depends(require_scope("bucket:create"))):
     """显式创建 bucket（幂等）：已存在返回 created=false"""
-    from artifactdepot.auth import ensure_scope
     ensure_scope(actor, "bucket:create", bucket=body.bucket)
     result = storage.create_bucket(body.bucket)
     storage.audit("create_bucket", result["bucket"], "", actor.actor,
                   request.client.host if request.client else "",
                   public_ip=netutil.resolved_public_ip(request))
     return {"code": 0, "message": "success", "data": result}
+
+
+@router.delete("/api/buckets/{bucket}", responses=responses(schema.Result[str], 400, 401, 403, 404, 409),
+               openapi_extra=TOKEN_SECURITY)
+async def delete_bucket(bucket: str, request: Request,
+                        actor: Principal = Depends(require_scope("bucket:delete"))):
+    """删除空桶，保留按桶名配置的授权。"""
+    ensure_scope(actor, "bucket:delete", bucket=bucket)
+    storage.delete_bucket(bucket)
+    storage.audit("delete_bucket", bucket, "", actor.actor,
+                  request.client.host if request.client else "",
+                  public_ip=netutil.resolved_public_ip(request))
+    return {"code": 0, "message": "success", "data": bucket}
 
 
 # ---------------------------------------------------------------------------

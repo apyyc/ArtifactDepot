@@ -45,7 +45,7 @@ ArtifactDepot 是一个基于 FastAPI 的对象存储式工件仓库（S3 风格
 | 一键下载目录 | 目录内只有 1 个可见文件且没有可见子目录时直接下载；其余非空情况（多文件或含子目录）流式打包 ZIP，不写临时文件 |
 | 签名链接 | 按时效（秒）、按次数（1 至上限）或永久；可作废；上下限由配置控制 |
 | 目录签名链接 | 目录行生成分享链接；后台打包到 `<目录>/.package/<link_id>/`（唯一文件直下 / 其他 ZIP），生成后立即返回链接并显示进度；链接失效自动删包，目录改名链接跟随、删除/清空目录自动作废 |
-| 身份与权限 | 管理员共享 token 拥有全部权限；用户 token 可从 23 个权限点与 9 种角色预设中组合，并可限定 bucket、路径前缀与过期时间 |
+| 身份与权限 | 管理员共享 token 拥有全部权限；用户 token 可从 24 个权限点与 9 种角色预设中组合，并可限定 bucket、路径前缀与过期时间 |
 | 审计与可观测 | 上传、下载、删除、建目录、改名、签名、Token 变更等操作写入 JSONL 审计（客户端 IP、UTC，配置可信代理时另记解析出的公网 IP）；提供 `/metrics`、`/health/live`、`/health/ready` 与 `X-Request-ID` |
 | 网页控制台 | 浏览、签名链接、Token 管理、审计、配置五个标签页；拖拽上传、上传队列暂停与继续、浏览器原生下载、批量删除、在线修改配置 |
 | 桌面客户端 | tkinter 桌面客户端（`artifactdepot_gui.py` 与 `artifactdepot_upload.py`），覆盖上传（分片、暂停、续传）与下载（分块并发、暂停、续传）及管理工作流；另提供仅上传的 CLI 模式 |
@@ -243,7 +243,7 @@ PYTHONPATH=src .venv/bin/python -m uvicorn artifactdepot.main:app --host 0.0.0.0
 
 ### 首次使用
 
-1. 打开 `http://<主机>:8004/`，在顶部填入用户 token 或管理员共享 token，页面会自动列出可访问的 Bucket。点击「显示 Token」可核对输入。
+1. 打开 `http://<主机>:8004/`，在顶部填入用户 token 或管理员共享 token，页面会自动列出可访问的 Bucket。点击「显示 Token」可核对输入。桶选择器旁可按权限新建桶、删除空桶。删除需整桶授权且无活动上传，默认仅管理员具备删除权限。重建同名桶会沿用原有授权。
 2. 从授权列表选择 Bucket。令牌只保存在页面内存。通过 `/?token=<token>&bucket=<bucket>` 打开时，页面会验证权限后尝试进入指定 Bucket，并清除地址栏中的 token。
 3. 上传：选择文件或把文件拖拽到页面任意位置；大文件自动分片，可暂停、继续或在失败后续传。
 4. 管理：新建目录；删除文件或空目录；需要清空目录时使用「清空本目录文件」或「删除本目录全部内容」，先预览再输入目录名确认（bucket 根目录输入 bucket 名）。
@@ -369,7 +369,7 @@ cd client
 | 对象 | `POST /api/objects`（`object:upload`）、`GET /api/objects/list`（`object:list`）、`GET /api/objects/download`、`HEAD /api/objects/download`（`object:download` 或签名链接）、`GET /api/objects/head`（`object:head`）、`GET /api/objects/download-bulk`（`object:download`）、`DELETE /api/objects`（`object:delete`）、`POST /api/objects/mkdir`（`object:mkdir`）、`POST /api/objects/rename`（`object:rename`）、`POST /api/objects/bulk-delete`（`object:delete_bulk`） |
 | 分片上传 | `POST /api/objects/initiate`、`chunk`、`complete`、`abort`（`upload:initiate`、`upload:chunk`、`upload:complete`、`upload:abort`）；`GET /api/objects/uploads` 为网页使用的内部接口，不进入 OpenAPI |
 | 签名链接 | `POST /api/objects/presign`（`link:create`；`kind=file/dir`）、`GET /api/objects/signed-links`（`link:list`）、`POST /api/objects/signed-links/{link_id}/revoke`（`link:revoke`）、`GET /api/objects/signed-links/config`（公开）；目录打包进度/取消为网页内部接口（`GET /api/objects/signed-links/{link_id}/package`、`POST .../package/cancel`，`include_in_schema=false`） |
-| Bucket | `GET /api/buckets`（公开或 `bucket:list`）、`POST /api/buckets`（`bucket:create`） |
+| Bucket | `GET /api/buckets`（公开或 `bucket:list`）、`POST /api/buckets`（`bucket:create`）、`DELETE /api/buckets/{bucket}`（`bucket:delete`，仅空桶） |
 | Token | `/api/tokens`（`GET` 需 `token:read`，`POST` 需 `token:write`，修改权限需 `token:update`，`DELETE` 需 `token:delete`） |
 | 系统与配置 | `/health`、`/health/live`、`/health/ready`、`/metrics`、`GET /api/auth/check`、`GET /api/auth/permissions`、`GET /api/audit`（`audit:read`）、`GET`/`POST /api/config`、`POST /api/config/reload`（`config:write`） |
 | 文档与页面 | `GET /api/docs`、`GET /api/docs/{name}`（`?raw=1` 返回纯文本）；`/`（网页控制台）、`/docs`、`/redoc`、`/openapi.json` |
@@ -516,7 +516,7 @@ cd <ArtifactDepot 仓库目录>
 
 - **令牌**：管理员令牌仅从环境配置读取。生产环境请设置至少 16 位随机串。未设置或使用弱令牌时会启动告警，启用 `ARTIFACT_DEPOT_STRICT_CONFIG=1` 时会拒绝启动。
 - **传输**：优先使用 `Authorization: Bearer` 传递令牌，访问日志会将 `token`、`tk`、`sig` 等参数脱敏。服务本身不内置 TLS 终止，跨网或公网访问应置于反向代理或网关之后。
-- **权限**：23 个权限点与 9 种角色预设；写操作需要对应的权限点与资源范围；目录仅允许为空时删除；批量删除必须输入目录名确认；`config:write` 不能轮换 `access_token`。
+- **权限**：24 个权限点与 9 种角色预设；写操作需要对应的权限点与资源范围；目录仅允许为空时删除；批量删除必须输入目录名确认；`config:write` 不能轮换 `access_token`。
 - **读接口**：`/api/buckets` 与 `/api/objects/list` 默认匿名可读，适用于内网部署；需要限制读取时设置 `require_read_token=true`，并通过 token 授予 `bucket:list` 与 `object:list`。`/api/objects/head` 与 `/api/objects/download` 始终需要 token 或签名链接。
 - **审计**：上传、下载、删除、建目录、改名、签名、Token 变更等操作均写入审计，记录操作者、客户端 IP（配置可信代理时另记解析出的公网 IP）、UTC 时间、大小与 SHA-256。
 - **数据保护**：状态文件原子写且权限为 600；路径穿越与隐藏路径有防护；`.artifactdepot-uploads` 不会被列表、打包或批量删除破坏。

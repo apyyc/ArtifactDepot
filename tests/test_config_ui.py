@@ -206,8 +206,8 @@ def test_config_routes_hidden_from_openapi_and_counts_stable(ctx):
     spec = c.get("/openapi.json").json()
     assert "/api/config" not in spec["paths"]
     ops = {(m.upper(), p) for p, item in spec["paths"].items() for m in item}
-    assert len(ops) == 35
-    assert len(c.get("/api/auth/permissions").json()["data"]["permissions"]) == 23
+    assert len(ops) == 38
+    assert len(c.get("/api/auth/permissions").json()["data"]["permissions"]) == 24
 
 
 def test_frontend_config_tab_markers(frontend_source):

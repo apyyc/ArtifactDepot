@@ -19,6 +19,9 @@ PERMISSION_CATALOG = [
     {"key": "bucket:create", "group": "Bucket", "label": "创建 bucket",
      "method": "POST", "path": "/api/buckets", "write": True},
 
+    {"key": "bucket:delete", "group": "Bucket", "label": "删除空桶",
+     "method": "DELETE", "path": "/api/buckets/{bucket}", "write": True},
+
     # ---- 对象读 ----
     {"key": "object:list", "group": "对象读", "label": "列出对象 / 目录",
      "method": "GET", "path": "/api/objects/list", "write": False},

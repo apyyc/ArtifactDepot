@@ -373,7 +373,7 @@ watch(activeTab, (tab) => {
     return
   }
   loadCatalogIfNeeded()
-  loadTokenBuckets(false)
+  loadTokenBuckets(true)
 }, { immediate: true })
 </script>
 

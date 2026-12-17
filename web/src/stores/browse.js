@@ -20,6 +20,7 @@ export const browseState = reactive({
   bucketStatus: 'idle',
   bucketError: '',
   prefixes: {},
+  scopes: [],
 })
 
 let bucketsRequest = null
@@ -54,6 +55,7 @@ export async function loadBuckets() {
     if (bucketsRequest !== pending) return false
     if (!auth?.data?.valid) throw new Error('令牌无效或已失效，请检查后重试。')
     browseState.buckets = Array.isArray(body && body.data) ? body.data : []
+    browseState.scopes = auth.data.scopes || []
     browseState.prefixes = auth.data.allow_prefixes || {}
     browseState.bucketStatus = 'ready'
     return true
@@ -95,6 +97,7 @@ export async function loadPage() {
 
 function clearBuckets() {
   browseState.buckets = []
+  browseState.scopes = []
   browseState.prefixes = {}
   browseState.bucket = ''
   browseState.prefix = ''

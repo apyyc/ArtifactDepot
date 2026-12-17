@@ -278,6 +278,34 @@ def test_create_bucket_validation_400_422(ctx):
     assert len(_audit(depot)) == n
 
 
+def test_delete_empty_bucket(ctx):
+    c, _, depot, _ = ctx
+    url = "/api/buckets/demo"
+    root = depot / "demo"
+    c.post("/api/buckets", params={"token": ADMIN}, json={"bucket": "demo"})
+    assert c.delete(url).status_code == 401
+    for token in [
+        _token(c, "creator", scopes=["bucket:create"]),
+        _token(c, "limited", scopes=["bucket:delete"], buckets=["other"]),
+        _token(c, "partial", scopes=["bucket:delete"], buckets=["demo"], prefixes={"demo": ["sub"]}),
+    ]:
+        assert c.delete(url, params={"token": token}).status_code == 403
+    params = {"token": _token(c, "owner", scopes=["bucket:delete"], buckets=["demo"])}
+    for name in ["file", ".hidden"]:
+        (root / name).touch()
+        assert c.delete(url, params=params).status_code == 409
+        (root / name).unlink()
+    uploads = root / ".artifactdepot-uploads"
+    (uploads / "active").mkdir(parents=True)
+    assert c.delete(url, params=params).status_code == 409
+    (uploads / "active").rmdir()
+    (root / ".warehouse.json").write_text("{}")
+    assert c.delete(url, params=params).status_code == 200
+    assert not root.exists()
+    assert _audit(depot)[-1]["action"] == "delete_bucket"
+    assert c.delete(url, params=params).status_code == 404
+
+
 def test_create_bucket_scope_and_auth(ctx):
     """C：受限 token 只能创建 allow_buckets 内的 bucket；缺 scope 403、无 token 401。"""
     c, _, depot, _ = ctx

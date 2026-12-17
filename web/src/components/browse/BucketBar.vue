@@ -25,6 +25,24 @@
         <option value="" disabled>{{ bucketPrompt }}</option>
         <option v-for="name in browseState.buckets" :key="name" :value="name">{{ name }}</option>
       </select>
+      <div class="access-input">
+        <button v-if="can('bucket:create')" type="button" :disabled="busy"
+          @click="creating = true">新建桶</button>
+        <button v-if="can('bucket:delete') && !allowedPrefixes.length"
+          class="danger" type="button" :disabled="busy || !browseState.bucket"
+          @click="changeBucket(true)">删除桶</button>
+      </div>
+    </div>
+
+    <div v-if="creating" class="modal-mask" @keydown.esc="creating = false">
+      <form class="modal" role="dialog" aria-modal="true" aria-label="新建桶" @submit.prevent="changeBucket(false)">
+        <label for="newBucket">新建桶</label>
+        <div class="row">
+          <input id="newBucket" v-model="name" placeholder="桶名称（最多 63 个字符）" required />
+          <button type="submit" :disabled="busy || !name.trim()">创建</button>
+          <button class="ghost" type="button" :disabled="busy" @click="creating = false">取消</button>
+        </div>
+      </form>
     </div>
 
     <p v-if="browseState.bucketError || linkError" class="access-error" role="alert">
@@ -43,6 +61,9 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
 
+import { request } from '../../api/client'
+import { confirmDialog } from '../../composables/useConfirm'
+import { toast } from '../../composables/useToast'
 import TokenField from '../TokenField.vue'
 import { allowedPrefixes, browseState, enterDir, loadBuckets, openBucket } from '../../stores/browse'
 import { currentToken } from '../../stores/session'
@@ -53,6 +74,40 @@ defineOptions({ name: 'BucketBar' })
 const hasToken = computed(() => !!currentToken())
 const showToken = ref(false)
 const linkError = ref('')
+
+function can(scope) {
+  return browseState.scopes.includes('admin:*') || browseState.scopes.includes(scope)
+}
+
+const creating = ref(false)
+const name = ref('')
+const busy = ref(false)
+
+async function changeBucket(remove) {
+  if (busy.value) return
+  const token = currentToken()
+  const bucket = remove ? browseState.bucket : name.value.trim()
+  if (!token || !bucket) return
+  busy.value = true
+  try {
+    if (remove) {
+      if (!await confirmDialog('确定删除空桶「' + bucket + '」？重新创建同名桶后原有授权仍然有效。')) return
+      if (token !== currentToken()) return
+      await request('/api/buckets/' + encodeURIComponent(bucket), { method: 'DELETE', token })
+      toast('已删除桶：' + bucket)
+    } else {
+      const response = await request('/api/buckets', { method: 'POST', token, body: { bucket } })
+      creating.value = false
+      name.value = ''
+      toast((response.data.created ? '已创建桶：' : '桶已存在：') + bucket)
+    }
+    if (token === currentToken() && await loadBuckets() && !remove) await openBucket(bucket)
+  } catch (error) {
+    toast(error.message || String(error), false)
+  } finally {
+    busy.value = false
+  }
+}
 
 const bucketPrompt = computed(() => {
   if (!hasToken.value) return '请先填写令牌'
@@ -86,6 +141,8 @@ async function listBuckets() {
 
 watch(currentToken, (token) => {
   linkError.value = ''
+  creating.value = false
+  name.value = ''
   if (!token) showToken.value = false
 })
 watch([currentToken, initialBucket, activeTab], ([token, bucket, tab], _, onCleanup) => {

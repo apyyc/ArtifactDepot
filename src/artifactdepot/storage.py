@@ -831,6 +831,29 @@ def create_bucket(bucket: str) -> dict:
     return {"bucket": d.name, "created": created}
 
 
+def delete_bucket(bucket: str) -> None:
+    root = get_root() / validate_bucket(bucket)
+    with state_lock():
+        if root.is_symlink() or not root.is_dir():
+            raise HTTPException(404, detail="桶不存在")
+        for entry in root.iterdir():
+            if not entry.is_symlink():
+                if entry.name in (".keep", MANIFEST) and entry.is_file():
+                    continue
+                if entry.name == INTERNAL_UPLOAD_DIR and entry.is_dir() and not any(entry.iterdir()):
+                    continue
+            raise HTTPException(409, detail="桶内有文件、目录或上传任务，请先清空")
+        try:
+            uploads = root / INTERNAL_UPLOAD_DIR
+            if uploads.exists():
+                uploads.rmdir()
+            for name in (".keep", MANIFEST):
+                (root / name).unlink(missing_ok=True)
+            root.rmdir()
+        except OSError as error:
+            raise HTTPException(409, detail="桶内容已变化或无法删除，请刷新后重试") from error
+
+
 def _rename_collect(src: Path) -> tuple[list[Path], list[Path]]:
     """收集 rename 源目录下「待迁移文件」与「待删除子目录」（自底向上）。
 

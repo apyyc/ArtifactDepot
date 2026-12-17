@@ -199,8 +199,8 @@ def test_config_endpoints_still_hidden_and_openapi_count(ctx):
     spec = c.get("/openapi.json").json()
     assert "/api/config" not in spec["paths"]
     ops = {(m.upper(), p) for p, item in spec["paths"].items() for m in item}
-    assert len(ops) == 35
-    assert len(c.get("/api/auth/permissions").json()["data"]["permissions"]) == 23
+    assert len(ops) == 38
+    assert len(c.get("/api/auth/permissions").json()["data"]["permissions"]) == 24
 
 
 def test_config_write_can_update_settings_but_not_the_env_token(ctx):
