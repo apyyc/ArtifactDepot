@@ -48,7 +48,7 @@ ArtifactDepot 是一个基于 FastAPI 的对象存储式工件仓库（S3 风格
 | 身份与权限 | 管理员共享 token 拥有全部权限；用户 token 可从 24 个权限点与 9 种角色预设中组合，并可限定 bucket、路径前缀与过期时间 |
 | 审计与可观测 | 上传、下载、删除、建目录、改名、签名、Token 变更等操作写入 JSONL 审计（客户端 IP、UTC，配置可信代理时另记解析出的公网 IP）；提供 `/metrics`、`/health/live`、`/health/ready` 与 `X-Request-ID` |
 | 网页控制台 | 浏览、签名链接、Token 管理、审计、配置五个标签页；拖拽上传、上传队列暂停与继续、浏览器原生下载、批量删除、在线修改配置 |
-| 桌面客户端 | tkinter 桌面客户端（`artifactdepot_gui.py` 与 `artifactdepot_upload.py`），覆盖上传（分片、暂停、续传）与下载（分块并发、暂停、续传）及管理工作流；另提供仅上传的 CLI 模式 |
+| 桌面客户端 | tkinter 桌面客户端（`artifactdepot_gui.py` 与 `artifactdepot_upload.py`），覆盖上传（多文件并发、单文件分片并发、暂停、续传）与下载（分块并发、暂停、续传）及管理工作流；另提供仅上传的 CLI 模式 |
 | Token 管理 | 本地维护 token 注册表，按权限点生成、更新与移除 |
 | 部署 | 单镜像（Podman / Docker）与三卷分离（config、data、state）；构建脚本自动导出 tar，部署脚本配置自启 |
 

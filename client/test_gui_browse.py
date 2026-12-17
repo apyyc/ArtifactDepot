@@ -155,3 +155,23 @@ def test_opens_and_switches_between_allowed_prefixes(desktop, monkeypatch):
     assert not errors
     app.token_var.set("another-token")
     assert not browse.path_combo["values"]
+
+
+def test_transfer_defaults_follow_current_server(desktop, monkeypatch):
+    app, _, run_worker = desktop
+    browse = app.browse
+    monkeypatch.setattr(gui.core.ArtifactDepotClient, "permissions", lambda client: {
+        "upload": {"file_concurrency": 2},
+        "download": {"chunk_concurrency": 6 if client.server.endswith("new.test") else 8},
+    })
+    browse.load_upload_config()
+    app.server_var.set("http://new.test")
+    run_worker()
+    assert browse.download_concurrency_var.get() != "8"
+
+    browse.load_buckets()
+    run_worker()
+    run_worker()
+    assert browse.concurrency_var.get() == "2"
+    assert browse.chunk_concurrency_var.get() == "自动"
+    assert browse.download_concurrency_var.get() == "6"

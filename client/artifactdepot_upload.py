@@ -7,7 +7,7 @@
 功能：
   1. 选择本地文件；
   2. 选择数据仓库位置（bucket + 目录）；
-  3. 上传（>8MB 自动走服务端分片接口，失败重试，支持断点续传）；
+  3. 上传（按服务端阈值自动分片并发上传，失败重试，支持断点续传）；
   4. 下载（大文件按服务端下发的分块大小/并发数多线程 Range 下载，可重试、可取消、
      完成后按 ETag(SHA-256) 校验；小文件/目录 ZIP/签名链接回退单流）。
 
@@ -22,7 +22,7 @@
 `sudo apt install python3-tk`）。网络只用标准库 urllib/threading。
 
 说明：
-  - 大文件按服务端返回的 chunk_size（默认 8MB）顺序上传；单片失败最多重试 3 次。
+  - 大文件按服务端分片大小与并发数上传（默认 8MiB × 4 路）；单片最多尝试 3 次。
   - 伴随文件本地化：上传断点状态写在**源文件同目录**
     `.<文件名>.artifactdepot-upload.json`（0600 原子写），不再放用户 home；
     源目录不可写时回退 `~/.artifactdepot/upload-state/<sha1>.json` 并提示。
@@ -56,6 +56,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Callable, Optional
@@ -69,6 +70,7 @@ except Exception:  # pragma: no cover - 取决于运行环境
 
 DEFAULT_SERVER = "http://192.168.18.48:8004"
 CHUNK_SIZE = 8 * 1024 * 1024
+DEFAULT_UPLOAD_CONCURRENCY = 4
 UPLOAD_REQUEST_TIMEOUT = 86400.0  # 默认 24h；以服务端 config.upload.request_timeout_seconds 为准
 
 # 下载参数默认值（服务端不可用/字段缺失时回退）；实际值优先取 /api/auth/permissions
@@ -81,7 +83,7 @@ DOWNLOAD_CHUNK_MAX = 64 * 1024 * 1024
 DOWNLOAD_CONCURRENCY_MAX = 16
 DOWNLOAD_TIMEOUT_MIN = 60.0
 DOWNLOAD_TIMEOUT_MAX = 7 * 24 * 3600.0
-DOWNLOAD_CHUNK_RETRIES = 3                      # 单片失败最多重试 3 次（指数退避）
+DOWNLOAD_CHUNK_RETRIES = 3                      # 单片最多尝试 3 次（指数退避）
 DOWNLOAD_READ_SIZE = 256 * 1024                 # 单次读取/写入块
 
 # 伴随文件（都放在目标/源文件所在目录，0600 原子写）：
@@ -557,6 +559,7 @@ class ArtifactDepotClient:
         self.token = (token or "").strip()
         self.timeout = timeout
         self.request_timeout = UPLOAD_REQUEST_TIMEOUT
+        self._upload_chunk_size = None
         self._download_settings_cache: Optional[dict] = None
 
     # ---- 基础请求 ----
@@ -712,7 +715,18 @@ class ArtifactDepotClient:
             since=since, limit=int(limit))).get("data") or []
         return data if isinstance(data, list) else []
 
-    # ---- 下载 ----
+    # ---- 传输参数 ----
+    def upload_chunk_size(self) -> int:
+        """同一批文件共用直传阈值，实际分片大小以 initiate 返回的会话为准。"""
+        if self._upload_chunk_size is None:
+            try:
+                upload = self.permissions().get("upload") or {}
+                size = upload.get("chunk_size")
+            except (ApiError, AttributeError):
+                size = None
+            self._upload_chunk_size = _clamp_int(size, CHUNK_SIZE, 1024 * 1024, 64 * 1024 * 1024)
+        return self._upload_chunk_size
+
     def download_settings(self) -> dict:
         """读取服务端下发的下载参数（GET /api/auth/permissions 的 data.download）。
 
@@ -745,6 +759,7 @@ class ArtifactDepotClient:
         self._download_settings_cache = settings
         return dict(settings)
 
+    # ---- 下载 ----
     def _probe_download(self, path: str, timeout: float) -> Optional[dict]:
         """HEAD 探测下载元信息（大小 / Range / ETag / 文件名）。
 
@@ -774,10 +789,11 @@ class ArtifactDepotClient:
 
     def download_to(self, path: str, dest: Path,
                     progress: Optional[Callable[[int, int], None]] = None,
-                    timeout: float = 3600,
+                    timeout: Optional[float] = None,
                     concurrency: Optional[int] = None,
                     cancel: Optional[threading.Event] = None,
-                    pause_event: Optional[threading.Event] = None) -> Path:
+                    pause_event: Optional[threading.Event] = None,
+                    on_parallel: Optional[Callable[[], None]] = None) -> Path:
         """下载 URL 到本地（大文件自动分块并发；可重试、可取消/暂停）。
 
         行为约定：
@@ -792,8 +808,8 @@ class ArtifactDepotClient:
         - 失败保留 .part + 断点状态（可重试续传）；ETag 为对象 SHA-256 时完成后校验内容，
           不一致说明本地数据已损坏，删除 .part/状态并报错。
         """
-        timeout = float(timeout or 0) or float(DEFAULT_DOWNLOAD_TIMEOUT)
         settings = self.download_settings()
+        timeout = float(timeout or settings["request_timeout_seconds"])
         want = settings["chunk_concurrency"] if concurrency is None else concurrency
         workers = _clamp_int(want, DEFAULT_DOWNLOAD_CONCURRENCY, 1, DOWNLOAD_CONCURRENCY_MAX)
         chunk_size = _clamp_int(settings.get("chunk_size"), DEFAULT_DOWNLOAD_CHUNK,
@@ -802,11 +818,13 @@ class ArtifactDepotClient:
         probe = None
         # 签名链接（link/tk/expires/sig）按次数计费，HEAD 探测可能消耗次数；
         # download-bulk 是 ZIP 流（无 Content-Length），两者都直接走单流，避免多余请求。
-        if not _path_is_signed(path) and "download-bulk" not in path:
+        if not _path_is_signed(path) and not urllib.parse.urlsplit(path).path.endswith("/download-bulk"):
             probe = self._probe_download(path, timeout)
 
         if (probe is not None and workers > 1 and probe["size"] > chunk_size
                 and probe["accept_ranges"]):
+            if on_parallel:
+                on_parallel()
             return self._download_parallel(path, dest, probe, chunk_size, workers,
                                            progress, timeout, cancel, pause_event)
         return self._download_stream(path, dest, progress, timeout, cancel)
@@ -1276,39 +1294,94 @@ def _upload_direct(client: ArtifactDepotClient, path: Path, stat: os.stat_result
     return result
 
 
-def _upload_chunked(client: ArtifactDepotClient, path: Path, stat: os.stat_result,
-                    bucket: str, key: str, overwrite: bool, resume: bool,
-                    progress: Optional[ProgressCB], log: Optional[LogCB],
-                    cancel_event: Optional[threading.Event],
-                    pause_event: Optional[threading.Event] = None,
-                    source_url: str = "") -> dict:
-    size = stat.st_size
+def _send_chunks(client: ArtifactDepotClient, path: Path, state: ResumeState, workers: int,
+                 progress: Optional[ProgressCB], log: Optional[LogCB],
+                 cancel_event: Optional[threading.Event],
+                 pause_event: Optional[threading.Event]) -> None:
+    """只调度有限个在途请求，由调度线程统一更新断点和进度。"""
+    size, chunk, total = state.file_size, state.chunk_size, state.total_chunks
+    uploaded = set(state.uploaded)
+    pending = (i for i in range(total) if i not in uploaded)
+    initial = sum(min(chunk, size - i * chunk) for i in uploaded)
+    sent = 0
+    started = time.monotonic()
+    _notify(progress, initial, size, 0, f"准备上传（{len(uploaded)}/{total} 已传）")
 
-    def chunk_len(index: int, chunk_size_: int) -> int:
-        return max(0, min(chunk_size_, size - index * chunk_size_))
+    def send(index: int):
+        length = min(chunk, size - index * chunk)
+        with path.open("rb") as fh:
+            fh.seek(index * chunk)
+            payload = fh.read(length)
+        if len(payload) != length:
+            raise ApiError(0, f"读取分片 {index} 不完整（文件可能被修改）")
 
-    def _wait_if_paused() -> None:
-        """暂停：在分片边界阻塞等待「继续」；取消优先。"""
-        if pause_event is None:
-            return
-        while pause_event.is_set():
+        def attempt():
             if cancel_event is not None and cancel_event.is_set():
                 raise Cancelled("用户取消")
-            pause_event.wait(0.2)
-        if cancel_event is not None and cancel_event.is_set():
-            raise Cancelled("用户取消")
+            return client.upload_chunk(state.upload_id, index, payload)
 
-    # ---- 1) 读本地续传状态（含旧版全局状态的一次性兼容迁移）----
-    state: Optional[ResumeState] = None
+        _retry(attempt, what=f"分片 {index + 1}/{total} ", log=log)
+        return index, length
+
+    active = set()
+    error = None
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        while True:
+            if cancel_event is not None and cancel_event.is_set():
+                error = error or Cancelled("用户取消")
+            paused = pause_event is not None and pause_event.is_set()
+            if not error and not paused:
+                while len(active) < workers:
+                    index = next(pending, None)
+                    if index is None:
+                        break
+                    active.add(pool.submit(send, index))
+            if not active:
+                if error:
+                    raise error
+                if not paused:
+                    return
+                time.sleep(0.1)
+                continue
+
+            # 出错后不再派发，仍收齐已发出的成功分片，方便下次只补缺片。
+            finished, active = wait(active, return_when=FIRST_COMPLETED)
+            for future in finished:
+                try:
+                    index, length = future.result()
+                except Exception as exc:
+                    error = error or exc
+                    continue
+                uploaded.add(index)
+                state.uploaded = sorted(uploaded)
+                state.save(log=log)
+                sent += length
+                speed = sent / max(0.001, time.monotonic() - started)
+                _notify(progress, initial + sent, size, speed, f"分片 {len(uploaded)}/{total}")
+
+
+def _prepare_upload(client: ArtifactDepotClient, path: Path, stat: os.stat_result,
+                    bucket: str, key: str, resume: bool, concurrency: Optional[int],
+                    log: Optional[LogCB]) -> Optional[tuple[ResumeState, int]]:
+    """小文件返回 None，分片上传返回已校准的会话和并发上限。"""
+    size = stat.st_size
+    # 调高分片阈值后，已有断点仍按原会话续传。
+    state = None
     if resume:
         state = ResumeState.load(upload_state_path(path))
         if state is None:
+            state = ResumeState.load(fallback_upload_state_path(client.server, bucket, key))
+        if state is None:
             state = _migrate_legacy_state(client.server, bucket, key, path, stat, log)
         if state is not None and not state.matches(client.server, bucket, key, path, stat):
+            # 本地已有不匹配的断点，不能再仅凭目标和大小找回旧分片。
+            resume = False
             state = None
+    if state is None and size <= client.upload_chunk_size():
+        return None
 
-    # ---- 2) initiate：始终带 bucket/key/size；续传以服务端 uploaded 为事实源 ----
-    if resume and state is not None:
+    # 续传以服务端 uploaded 为事实源。
+    if state is not None:
         try:
             data = client.initiate(bucket, key, size, resume=True,
                                    upload_id=state.upload_id)
@@ -1318,14 +1391,11 @@ def _upload_chunked(client: ArtifactDepotClient, path: Path, stat: os.stat_resul
             if log:
                 log("服务端分片会话已失效；本地续传状态已清除，将重新开始上传。")
             state.clear()
-            state = None
             # 契约 C2：会话失效 → 清状态、新建会话重传
             data = client.initiate(bucket, key, size, resume=False)
-    elif resume:
-        # 本地没有状态，但服务端可能仍有会话（状态文件被删/换机器）：按 bucket/key/size 找回
-        data = client.initiate(bucket, key, size, resume=True)
     else:
-        data = client.initiate(bucket, key, size, resume=False)
+        # 无本地状态时，可按 bucket/key/size 找回服务端会话。
+        data = client.initiate(bucket, key, size, resume=resume)
 
     upload_id = str(data["upload_id"])
     chunk_size = int(data["chunk_size"])
@@ -1335,11 +1405,13 @@ def _upload_chunked(client: ArtifactDepotClient, path: Path, stat: os.stat_resul
     staging = str(data.get("staging") or ("target" if bucket and key else "legacy"))
     resumed = bool(data.get("resumed")) and bool(uploaded)
 
-    if resumed and log:
-        log(f"续传：服务端已有 {len(uploaded)}/{total_chunks} 片"
-            f"（{format_bytes(sum(chunk_len(i, chunk_size) for i in uploaded))}），只补缺失分片")
-    elif log:
-        log(f"分片上传：{format_bytes(size)}，{total_chunks} 片 × {format_bytes(chunk_size)}")
+    want = data.get("chunk_concurrency") if concurrency is None else concurrency
+    workers = _clamp_int(want, DEFAULT_UPLOAD_CONCURRENCY, 1, 16)
+    if log:
+        if resumed:
+            log(f"续传：服务端已有 {len(uploaded)}/{total_chunks} 片，只补缺失分片")
+        log(f"分片上传：{format_bytes(size)}，{total_chunks} 片 × {format_bytes(chunk_size)}，"
+            f"最多 {workers} 路并发")
 
     # 用服务端状态刷新本地缓存（新建或续传）
     state = ResumeState(
@@ -1351,55 +1423,52 @@ def _upload_chunked(client: ArtifactDepotClient, path: Path, stat: os.stat_resul
     saved = state.save(log=log)
     if saved is not None and log and not resumed:
         log(f"续传状态：{saved}")
+    return state, workers
 
-    loaded = sum(chunk_len(i, chunk_size) for i in uploaded)
-    sent = 0
-    started = time.monotonic()
-    _notify(progress, loaded, size, 0, f"准备上传（{len(uploaded)}/{total_chunks} 已传）")
 
-    with path.open("rb") as fh:
-        for i in range(total_chunks):
-            if cancel_event is not None and cancel_event.is_set():
-                raise Cancelled("用户取消")
-            _wait_if_paused()
-            if i in uploaded:
-                continue
-            fh.seek(i * chunk_size)
-            payload = fh.read(chunk_size)
-            if not payload:
-                raise ApiError(0, f"读取分片 {i} 为空（文件可能被修改）")
+def upload_file(client: ArtifactDepotClient, file_path: str, bucket: str, key: str,
+                *, overwrite: bool = True, resume: bool = True,
+                progress: Optional[ProgressCB] = None,
+                log: Optional[LogCB] = None,
+                cancel_event: Optional[threading.Event] = None,
+                pause_event: Optional[threading.Event] = None,
+                source_url: str = "", concurrency: Optional[int] = None,
+                on_chunked: Optional[Callable[[], None]] = None) -> dict:
+    """上传一个文件。小文件直传；超过服务端阈值并发分片（支持续传/暂停/重试）。返回服务端 data。
 
-            def _send(idx=i, data=payload):
-                return client.upload_chunk(upload_id, idx, data)
-
-            try:
-                _retry(_send, what=f"分片 {i + 1}/{total_chunks} ", log=log)
-            except ApiError as e:
-                if _is_session_error(e):
-                    state.clear()
-                    raise SessionLost(
-                        "服务端分片会话已失效（可能超过 24 小时、服务重启或被清理）；"
-                        "本地续传状态已清除，请重新开始上传。")
-                # 其他失败：不 abort，保留会话与续传状态（异常上抛，后续可续传）
-                raise
-
-            uploaded.add(i)
-            state.uploaded = sorted(uploaded)
-            state.save(log=log)
-            sent += len(payload)
-            loaded += len(payload)
-            elapsed = max(0.001, time.monotonic() - started)
-            _notify(progress, loaded, size, sent / elapsed,
-                    f"分片 {i + 1}/{total_chunks}")
-
+    pause_event（threading.Event，set=暂停）在分片边界暂停；失败不 abort，
+    保留服务端会话与本地续传状态，再次调用（同文件/目标）即从断点续传。
+    """
+    path = Path(file_path).expanduser().resolve()
+    if not path.is_file():
+        raise FileNotFoundError(f"文件不存在：{path}")
+    stat = path.stat()
     if cancel_event is not None and cancel_event.is_set():
         raise Cancelled("用户取消")
+    session = _prepare_upload(client, path, stat, bucket, key, resume, concurrency, log)
+    if session is None:
+        return _upload_direct(client, path, stat, bucket, key, overwrite, progress, log,
+                              source_url)
+    if on_chunked:
+        on_chunked()
+    state, workers = session
+    size = state.file_size
+    try:
+        _send_chunks(client, path, state, workers, progress, log, cancel_event, pause_event)
+    except ApiError as error:
+        if not _is_session_error(error):
+            raise
+        state.clear()
+        raise SessionLost("服务端分片会话已失效；本地续传状态已清除，请重新开始上传。") from error
 
+    current = path.stat()
+    if current.st_size != size or current.st_mtime_ns != stat.st_mtime_ns:
+        raise ApiError(0, "上传期间源文件已修改，请重新上传")
     _notify(progress, size, size, 0, "服务端合并 / 校验中…")
     if log:
         log("全部分片已上传，等待服务端合并（大文件可能需要数分钟）…")
     try:
-        result = client.complete(upload_id, bucket, key, total_chunks, overwrite, source_url)
+        result = client.complete(state.upload_id, bucket, key, state.total_chunks, overwrite, source_url)
     except ApiError as error:
         result = _confirm_upload(client, bucket, key, size, lambda: _sha256_file(path), error)
         if result is not None:
@@ -1418,29 +1487,6 @@ def _upload_chunked(client: ArtifactDepotClient, path: Path, stat: os.stat_resul
     if log:
         log(f"上传成功：{key}（{format_bytes(size)}）")
     return result
-
-
-def upload_file(client: ArtifactDepotClient, file_path: str, bucket: str, key: str,
-                *, overwrite: bool = True, resume: bool = True,
-                progress: Optional[ProgressCB] = None,
-                log: Optional[LogCB] = None,
-                cancel_event: Optional[threading.Event] = None,
-                pause_event: Optional[threading.Event] = None,
-                source_url: str = "") -> dict:
-    """上传一个文件。小文件直传；>8MB 分片（支持续传/暂停/重试）。返回服务端 data。
-
-    pause_event（threading.Event，set=暂停）在分片边界暂停；失败不 abort，
-    保留服务端会话与本地续传状态，再次调用（同文件/目标）即从断点续传。
-    """
-    path = Path(file_path).expanduser().resolve()
-    if not path.is_file():
-        raise FileNotFoundError(f"文件不存在：{path}")
-    stat = path.stat()
-    if stat.st_size <= CHUNK_SIZE:
-        return _upload_direct(client, path, stat, bucket, key, overwrite, progress, log,
-                              source_url)
-    return _upload_chunked(client, path, stat, bucket, key, overwrite, resume,
-                           progress, log, cancel_event, pause_event, source_url)
 
 
 # ---------------------------------------------------------------------------
@@ -1478,7 +1524,8 @@ def _cli(args: argparse.Namespace) -> int:
         result = upload_file(
             client, args.file, args.bucket, key,
             overwrite=not args.no_overwrite, resume=not args.no_resume,
-            progress=progress, log=log, source_url=args.source_url)
+            progress=progress, log=log, source_url=args.source_url,
+            concurrency=args.chunk_concurrency)
         sys.stdout.write("\r" + " " * 110 + "\r")
         print("上传成功：", json.dumps(result, ensure_ascii=False))
         return 0
@@ -1489,11 +1536,9 @@ def _cli(args: argparse.Namespace) -> int:
     except Exception as e:
         sys.stdout.write("\r" + " " * 110 + "\r")
         print(f"上传失败：{e}", file=sys.stderr)
-        try:
-            chunked = Path(args.file).expanduser().resolve().stat().st_size > CHUNK_SIZE
-        except OSError:
-            chunked = False
-        if chunked and not args.no_resume:
+        path = Path(args.file).expanduser().resolve()
+        fallback = fallback_upload_state_path(client.server, args.bucket, key)
+        if not args.no_resume and (upload_state_path(path).is_file() or fallback.is_file()):
             print("已保留续传状态，重跑同一命令将从断点继续"
                   "（分片会话在服务端保留；加 --no-resume 可放弃续传重新开始）。",
                   file=sys.stderr)
@@ -1890,6 +1935,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--path", default="", help="目标目录（bucket 内前缀，如 carryvideo/20261024）")
     p.add_argument("--source-url", default="", help="可选：来源 URL（写入对象元数据）")
     p.add_argument("--file", default="", help="要上传的本地文件；提供则走 CLI 模式")
+    p.add_argument("--chunk-concurrency", type=int, choices=range(1, 17),
+                   help="单文件上传分片并发数（1–16，默认按服务端配置）")
     p.add_argument("--no-overwrite", action="store_true", help="不覆盖同名对象")
     p.add_argument("--no-resume", action="store_true",
                    help="不续传上次未完成的分片会话（忽略本地续传状态，新建会话重传）")

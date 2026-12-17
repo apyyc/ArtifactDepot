@@ -511,6 +511,7 @@ class BrowseTab(ttk.Frame):
         self._upload_has_chunked = False       # 本批是否有分片大文件（决定暂停按钮是否可用）
         self.source_var = tk.StringVar()
         self.concurrency_var = tk.StringVar(value="3")
+        self.chunk_concurrency_var = tk.StringVar(value="自动")
         self.overwrite_var = tk.BooleanVar(value=True)
         self.resume_var = tk.BooleanVar(value=True)
         # 下载：并发可调、可取消/暂停；进度/速度由 root.after 合并刷新（>=150ms 一次）
@@ -533,8 +534,8 @@ class BrowseTab(ttk.Frame):
         self.bucket_var.trace_add("write", self._reset_navigation)
         self.app.server_var.trace_add("write", self._reset_connection_view)
         self.app.token_var.trace_add("write", self._reset_connection_view)
+        self._config_server = None
         self.load_buckets()
-        self.load_upload_config()
 
     # ---------------- UI ----------------
     def _build(self):
@@ -596,13 +597,16 @@ class BrowseTab(ttk.Frame):
         fields.columnconfigure(1, weight=1)
         ttk.Label(fields, text="来源 URL", style="Panel.TLabel").grid(row=0, column=0, sticky="w")
         ttk.Entry(fields, textvariable=self.source_var).grid(row=0, column=1, sticky="ew", padx=8)
-        ttk.Label(fields, text="上传并发", style="Panel.TLabel").grid(row=0, column=2, sticky="w")
+        ttk.Label(fields, text="文件并发", style="Panel.TLabel").grid(row=0, column=2, sticky="w")
         ttk.Spinbox(fields, from_=1, to=10, width=5,
                     textvariable=self.concurrency_var).grid(row=0, column=3, padx=(6, 10))
-        ttk.Button(fields, text="选择文件…", command=self.choose_files).grid(row=0, column=4)
+        ttk.Label(fields, text="每文件分片并发", style="Panel.TLabel").grid(row=0, column=4)
+        ttk.Combobox(fields, textvariable=self.chunk_concurrency_var, width=5, state="readonly",
+                     values=["自动", *range(1, 17)]).grid(row=0, column=5, padx=(6, 10))
+        ttk.Button(fields, text="选择文件…", command=self.choose_files).grid(row=0, column=6)
         self.start_upload_btn = ttk.Button(fields, text="开始上传", style="Accent.TButton",
                                            command=self.start_upload)
-        self.start_upload_btn.grid(row=0, column=5, padx=(6, 0))
+        self.start_upload_btn.grid(row=0, column=7, padx=(6, 0))
 
         opts = ttk.Frame(up, style="Panel.TFrame")
         opts.grid(row=1, column=0, columnspan=2, sticky="ew", pady=(6, 4))
@@ -707,25 +711,23 @@ class BrowseTab(ttk.Frame):
 
     def load_upload_config(self):
         client = self.client()
+        self._config_server = client.server
+
+        def apply(files, downloads):
+            if client.server != self.client().server:
+                return
+            self.concurrency_var.set(str(max(1, min(10, files))))
+            self._apply_download_concurrency(downloads)
+
         def work():
-            data = {}
             try:
-                data = client.permissions() or {}
-                up = data.get("upload") or {}
-                conc = int(up.get("file_concurrency") or 0)
-                if conc:
-                    self.app.root.after(0, lambda: self.concurrency_var.set(str(min(10, max(1, conc)))))
-            except Exception:
-                pass
-            # 下载并发默认值：服务端 data.download 优先，其次本地上次值，最后 4
-            download = data.get("download") if isinstance(data, dict) else None
-            server_value = 0
-            if isinstance(download, dict):
-                try:
-                    server_value = int(download.get("chunk_concurrency") or 0)
-                except (TypeError, ValueError):
-                    server_value = 0
-            self.app.root.after(0, self._apply_download_concurrency, server_value)
+                data = client.permissions()
+                files = int((data.get("upload") or {}).get("file_concurrency") or 3)
+                downloads = int((data.get("download") or {}).get("chunk_concurrency") or 0)
+            except (core.ApiError, AttributeError, TypeError, ValueError):
+                files, downloads = 3, 0
+            self.app.root.after(0, apply, files, downloads)
+
         threading.Thread(target=work, daemon=True).start()
 
     def _apply_download_concurrency(self, server_value: int = 0) -> None:
@@ -740,6 +742,8 @@ class BrowseTab(ttk.Frame):
 
     def load_buckets(self):
         client = self.client()
+        if self._config_server != client.server:
+            self.load_upload_config()
 
         def apply(buckets, error):
             current = self.client()
@@ -817,6 +821,8 @@ class BrowseTab(ttk.Frame):
         request = self._page_request = object()
         offset = len(self.items)
         client = self.client()
+        if self._config_server != client.server:
+            self.load_upload_config()
         prefix = self.prefix
         self.page_info.config(text="正在加载…")
         self._update_actions()
@@ -1049,7 +1055,7 @@ class BrowseTab(ttk.Frame):
         self.downloading = True
         self.download_cancel = cancel
         self.download_pause = pause_event
-        self._dl_parallel = parallel
+        self._dl_parallel = False
         self._dl_paused = False
         self.download_cancel_btn.config(state="normal")
         self._refresh_download_pause_buttons()
@@ -1060,12 +1066,17 @@ class BrowseTab(ttk.Frame):
         def progress(done, total):
             self._on_download_progress(label, done, total)
 
+        def on_parallel():
+            self._dl_parallel = True
+            self._refresh_download_pause_buttons()
+
         def work():
             try:
                 saved = client.download_to(
                     path, dest, progress=progress, cancel=cancel,
                     concurrency=concurrency if parallel else 1,
-                    pause_event=pause_event if parallel else None)
+                    pause_event=pause_event if parallel else None,
+                    on_parallel=lambda: self.app.root.after(0, on_parallel))
             except core.Cancelled:
                 self.app.root.after(0, self._download_cancelled, label)
             except Exception as e:
@@ -1282,11 +1293,12 @@ class BrowseTab(ttk.Frame):
             concurrency = max(1, min(10, int(self.concurrency_var.get())))
         except ValueError:
             concurrency = 3
+        setting = self.chunk_concurrency_var.get()
+        chunk_concurrency = None if setting == "自动" else int(setting)
         self.uploading = True
         self.cancel_event.clear()
         self.pause_event.clear()
-        self._upload_has_chunked = any(
-            int(q.get("size") or 0) > core.CHUNK_SIZE for q in pending)
+        self._upload_has_chunked = False
         self._update_upload_actions()
         self.app.set_status(f"开始上传 {len(pending)} 个文件，目标 {bucket} / {self.prefix or '/'}")
 
@@ -1297,6 +1309,7 @@ class BrowseTab(ttk.Frame):
         resume = self.resume_var.get()
 
         def work():
+            client.upload_chunk_size()  # 并发前读取一次，整批共用。
             with ThreadPoolExecutor(max_workers=concurrency) as pool:
                 futures = []
                 for q in pending:
@@ -1304,7 +1317,7 @@ class BrowseTab(ttk.Frame):
                     q["pct"] = 0
                     key = core.make_key(prefix, q["name"])
                     futures.append(pool.submit(self._upload_one, client, q, bucket, key,
-                                               source_url, overwrite, resume))
+                                               source_url, overwrite, resume, chunk_concurrency))
                 for future in futures:
                     try:
                         future.result()
@@ -1314,7 +1327,11 @@ class BrowseTab(ttk.Frame):
 
         threading.Thread(target=work, daemon=True).start()
 
-    def _upload_one(self, client, q, bucket, key, source_url, overwrite, resume):
+    def _upload_one(self, client, q, bucket, key, source_url, overwrite, resume, chunk_concurrency):
+        def on_chunked():
+            self._upload_has_chunked = True
+            self._update_upload_actions()
+
         def progress(done, total, speed, msg):
             pct = int(done * 100 / total) if total else 0
             q["pct"] = pct
@@ -1330,7 +1347,8 @@ class BrowseTab(ttk.Frame):
                              progress=progress, log=None,
                              cancel_event=self.cancel_event,
                              pause_event=self.pause_event,
-                             source_url=source_url)
+                             source_url=source_url, concurrency=chunk_concurrency,
+                             on_chunked=lambda: self.app.root.after(0, on_chunked))
             q["pct"] = 100
             q["status"] = "成功"
         except core.Cancelled:
@@ -1365,7 +1383,7 @@ class BrowseTab(ttk.Frame):
         self.pause_event.set()
         with self.queue_lock:
             for q in self.queue:
-                if q["status"] in ("上传中", "等待中"):
+                if q["status"] in ("上传中", "等待中") or q["status"].startswith(("分片 ", "准备上传（")):
                     q["status"] = "已暂停"
         self._render_queue()
         self._update_upload_actions()
@@ -1388,8 +1406,8 @@ class BrowseTab(ttk.Frame):
 
     def cancel_upload(self):
         if self.uploading:
-            self.pause_event.clear()
             self.cancel_event.set()
+            self.pause_event.clear()
             self._update_upload_actions()
             self.app.set_status("已请求取消上传（当前分片完成后停止；已传分片保留可续传）")
 

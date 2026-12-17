@@ -266,8 +266,8 @@ def server(tmp_path_factory):
         "host": "127.0.0.1",
         "port": port,
         "require_read_token": False,
-        "upload": {"chunk_size_mb": 1},
-        "download": {"chunk_size_mb": 1, "chunk_concurrency": 2},
+        "upload": {"chunk_size_mb": 1, "chunk_concurrency": 3},
+        "download": {"chunk_size_mb": 1, "chunk_concurrency": 2, "request_timeout_seconds": 123},
     }
     config_path = work / "config.json"
     config_path.write_text(json.dumps(config), encoding="utf-8")
@@ -321,6 +321,102 @@ def _make_upload_file(tmp_path: Path, name: str = "big.bin") -> Path:
     path = src / name
     path.write_bytes(random.Random(hash(name) & 0xFFFF).randbytes(UPLOAD_SIZE))
     return path
+
+
+@pytest.mark.parametrize("size, override, expected", [
+    (5 * CHUNK_SIZE + 123, None, 3),
+    (UPLOAD_SIZE, None, 3),
+    (3 * CHUNK_SIZE, 2, 2),
+    (2 * CHUNK_SIZE, 1, 1),
+    (CHUNK_SIZE, None, 0),
+])
+def test_upload_concurrency(server, tmp_path, monkeypatch, size, override, expected):
+    client = _client(server)
+    path = tmp_path / f"parallel-{size}.bin"
+    path.write_bytes(random.Random(42).randbytes(size))
+    original = client.upload_chunk
+    lock = threading.Lock()
+    ready = threading.Barrier(max(1, expected), timeout=3)
+    calls, progress = [], []
+    active = peak = 0
+
+    def send(upload_id, index, data):
+        nonlocal active, peak
+        with lock:
+            active += 1
+            peak = max(peak, active)
+            calls.append(index)
+        try:
+            if index < expected:
+                ready.wait()
+            return original(upload_id, index, data)
+        finally:
+            with lock:
+                active -= 1
+
+    monkeypatch.setattr(client, "upload_chunk", send)
+    core.upload_file(client, str(path), BUCKET, path.name, concurrency=override,
+                     progress=lambda done, *_: progress.append(done))
+    assert peak == expected
+    count = (size + CHUNK_SIZE - 1) // CHUNK_SIZE if expected else 0
+    assert sorted(calls) == list(range(count))
+    assert progress == sorted(progress) and progress[-1] == size
+    assert _sha256_bytes(_object_bytes(server, path.name)) == _sha256_file(path)
+    assert not _state_file(path).exists()
+
+
+@pytest.mark.parametrize("during_upload", [False, True])
+def test_modified_file_does_not_reuse_stale_chunks(server, tmp_path, during_upload):
+    client = _client(server)
+    path = tmp_path / "modified.bin"
+    path.write_bytes(b"a" * (4 * CHUNK_SIZE))
+    cancel = threading.Event()
+
+    def replace_source():
+        changed = path.stat().st_mtime_ns + 1_000_000_000
+        path.write_bytes(b"b" * (4 * CHUNK_SIZE))
+        os.utime(path, ns=(changed, changed))
+
+    def after_first(done, *_):
+        if done == CHUNK_SIZE:
+            if during_upload:
+                replace_source()
+            else:
+                cancel.set()
+
+    with pytest.raises(core.ApiError if during_upload else core.Cancelled):
+        core.upload_file(client, str(path), BUCKET, path.name, concurrency=1,
+                         cancel_event=cancel, progress=after_first)
+    if not during_upload:
+        assert core.ResumeState.load(_state_file(path)).uploaded == [0]
+        replace_source()
+    core.upload_file(client, str(path), BUCKET, path.name)
+    assert _sha256_bytes(_object_bytes(server, path.name)) == _sha256_file(path)
+
+
+def test_download_ranges_overlap(server, tmp_path, monkeypatch):
+    client = _client(server)
+    path = tmp_path / "download-bulk-test.bin"
+    path.write_bytes(random.Random(42).randbytes(3 * CHUNK_SIZE + 17))
+    core.upload_file(client, str(path), BUCKET, path.name)
+    original = core.urllib.request.urlopen
+    ready = threading.Barrier(2, timeout=3)
+    ranges, parallel = [], []
+
+    def open_range(request, *args, **kwargs):
+        header = request.get_header("Range")
+        if header:
+            ranges.append((header, kwargs["timeout"]))
+            ready.wait()
+        return original(request, *args, **kwargs)
+
+    monkeypatch.setattr(core.urllib.request, "urlopen", open_range)
+    saved = client.download_to(_download_url(path.name), tmp_path / "saved.bin",
+                               on_parallel=lambda: parallel.append(True))
+    assert parallel == [True]
+    assert len(set(ranges)) == len(ranges) == 4
+    assert all(timeout == 123 for _, timeout in ranges)
+    assert _sha256_file(saved) == _sha256_file(path)
 
 
 @pytest.mark.parametrize("size", [3, UPLOAD_SIZE])
@@ -407,7 +503,9 @@ def test_state_file_in_source_dir_and_removed_on_success(server, tmp_path,
     assert payload["chunk_size"] == CHUNK_SIZE
     assert payload["total_chunks"] == UPLOAD_CHUNKS
     assert payload["upload_id"]
-    assert payload["uploaded"] == [0, 1]
+    # 第二片完成时暂停，另外最多两片已经在途。
+    assert 2 <= len(payload["uploaded"]) <= 4
+    assert payload["uploaded"] == list(range(len(payload["uploaded"])))
     assert payload["staging"] in ("target", "")
     # initiate 始终带 bucket/key/size：服务端把会话落到目标目录
     first = initiated[0]
@@ -451,8 +549,8 @@ def test_pause_cancel_then_resume_only_missing_chunks(server, tmp_path,
     assert _wait_for(lambda: state_file.exists() and pause.is_set(), 60)
     time.sleep(0.3)
     state = json.loads(state_file.read_text(encoding="utf-8"))
-    assert state["uploaded"] == [0, 1]
-    assert sorted(set(first_sent)) == [0, 1], "暂停后不应再上传分片"
+    assert 2 <= len(first_sent) <= 4
+    assert state["uploaded"] == sorted(first_sent)
 
     # 暂停中取消：异常上抛、本地状态保留（已传分片可续传）
     cancel.set()
@@ -462,12 +560,15 @@ def test_pause_cancel_then_resume_only_missing_chunks(server, tmp_path,
     assert state_file.exists(), "取消后应保留续传状态"
     state = json.loads(state_file.read_text(encoding="utf-8"))
     uploaded_first = set(state["uploaded"])
-    assert uploaded_first == {0, 1}
+    assert uploaded_first == set(first_sent)
 
     # 第二次上传：initiate(resume=true, upload_id, bucket/key/size) 拿服务端 uploaded
     monkeypatch.setattr(core.ArtifactDepotClient, "upload_chunk",
                         original_upload_chunk)
     second_sent = _spy_upload_chunk(monkeypatch)
+    # 新阈值即使超过文件大小，也应按原会话的分片大小续传。
+    client = _client(server)
+    monkeypatch.setattr(client, "upload_chunk_size", lambda: UPLOAD_SIZE + 1)
     thread, results = _start_upload(client, path, "resume/pause.bin")
     thread.join(120)
     assert results and results[0][0] == "ok", results
@@ -523,18 +624,20 @@ def test_upload_failure_then_resume_sha256(server, tmp_path, monkeypatch):
     # 失败不 abort：会话与状态都保留，已完成分片写入状态
     assert state_file.exists(), "失败后应保留续传状态"
     state = json.loads(state_file.read_text(encoding="utf-8"))
-    assert state["uploaded"] == [0, 1, 2]
-    assert sent_first[:3] == [0, 1, 2]
-    assert set(sent_first[3:]) == {3}, "分片 3 失败后应按重试次数重试"
+    completed = set(sent_first) - {3}
+    assert {0, 1, 2} <= completed
+    assert state["uploaded"] == sorted(completed)
+    assert sent_first.count(3) == 3, "只重试失败的分片"
+    assert len(sent_first) == len(completed) + 3
 
-    # 第二次上传：从最后位置继续，不重传 0/1/2（先恢复真实方法，避免叠加断网替身）
+    # 第二次上传：只补缺失分片，包括乱序完成的情况。
     monkeypatch.setattr(core.ArtifactDepotClient, "upload_chunk",
                         original_upload_chunk)
     second_sent = _spy_upload_chunk(monkeypatch)
     thread, results = _start_upload(client, path, "resume/fail.bin")
     thread.join(120)
     assert results and results[0][0] == "ok", results
-    assert sorted(second_sent) == list(range(3, UPLOAD_CHUNKS))
+    assert sorted(second_sent) == sorted(set(range(UPLOAD_CHUNKS)) - completed)
     assert not state_file.exists()
     remote = _object_bytes(server, "resume/fail.bin")
     assert _sha256_bytes(remote) == _sha256_file(path)
