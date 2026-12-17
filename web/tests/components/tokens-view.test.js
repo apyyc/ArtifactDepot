@@ -41,7 +41,9 @@ beforeEach(() => {
     prefixText: '',
     user: '',
     role: 'user',
-    expires: '',
+    expiresDate: '',
+    expiresHour: '00',
+    expiresMinute: '00',
     description: '',
     scopes: [],
     generating: false,
@@ -60,6 +62,37 @@ afterEach(() => {
 })
 
 describe('TokensView', () => {
+  it('creates tokens with a selected local expiry or with no expiry after clearing it', async () => {
+    tokensState.user = 'tester'
+    tokensState.allBuckets = false
+    tokensState.selectedBuckets = ['demo']
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ data: {} })))
+    vi.stubGlobal('fetch', fetchMock)
+    const wrapper = mount(TokensView)
+    const date = wrapper.get('input[type="date"]')
+    const hour = wrapper.get('select[aria-label="过期小时"]')
+    const minute = wrapper.get('select[aria-label="过期分钟"]')
+    const button = (text) => wrapper.findAll('button').find((item) => item.text() === text)
+
+    expect(hour.element.disabled).toBe(true)
+    await date.setValue('2030-07-12')
+    await hour.setValue('15')
+    await minute.setValue('45')
+    await button('创建 Token').trigger('click')
+    await flushPromises()
+
+    await button('清除过期时间').trigger('click')
+    expect(date.element.value).toBe('')
+    await button('创建 Token').trigger('click')
+    await flushPromises()
+
+    const requests = fetchMock.mock.calls
+      .filter(([url, options]) => url === '/api/tokens' && options.method === 'POST')
+      .map(([, options]) => JSON.parse(options.body).expires_at)
+    expect(requests).toEqual([new Date(2030, 6, 12, 15, 45).toISOString(), ''])
+    wrapper.unmount()
+  })
+
   it('renders the permission catalog and applies the default role preset', async () => {
     const wrapper = mount(TokensView)
     await nextTick()

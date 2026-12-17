@@ -139,10 +139,24 @@
             {{ role.key }} — {{ role.label }}
           </option>
         </select>
-        <label>过期:</label>
-        <input v-model="tokensState.expires" placeholder="留空=永久；如 2026-12-31" style="width:160px;" />
         <label>说明:</label>
         <input v-model="tokensState.description" placeholder="用途备注（可选）" style="width:200px;" />
+      </div>
+
+      <div class="row">
+        <label for="tkExpiresDate">过期:</label>
+        <input id="tkExpiresDate" ref="expiresDateInput" v-model="tokensState.expiresDate" type="date"
+          max="9999-12-31" aria-describedby="tkExpiryHint" />
+        <select v-model="tokensState.expiresHour" :disabled="!tokensState.expiresDate" aria-label="过期小时">
+          <option v-for="hour in hours" :key="hour" :value="hour">{{ hour }} 时</option>
+        </select>
+        <select v-model="tokensState.expiresMinute" :disabled="!tokensState.expiresDate" aria-label="过期分钟">
+          <option v-for="minute in minutes" :key="minute" :value="minute">{{ minute }} 分</option>
+        </select>
+        <button v-if="tokensState.expiresDate" class="ghost" type="button" @click="clearExpiry">
+          清除过期时间
+        </button>
+        <span id="tkExpiryHint" class="muted">按本地时间，留空为永久</span>
       </div>
 
       <div class="row">
@@ -253,7 +267,7 @@
       </div>
 
       <div class="row" style="margin-top:12px;">
-        <button type="button" :disabled="tokensState.generating" @click="generateToken">
+        <button type="button" :disabled="tokensState.generating" @click="createToken">
           {{ tokensState.generating ? '生成中…' : '创建 Token' }}
         </button>
         <span class="muted">留空时由服务端自动生成，请在创建后复制保存。</span>
@@ -315,6 +329,21 @@ import {
 } from '../stores/tokens'
 
 defineOptions({ name: 'TokensView' })
+
+const minutes = Array.from({ length: 60 }, (_, index) => String(index).padStart(2, '0'))
+const hours = minutes.slice(0, 24)
+const expiresDateInput = ref(null)
+
+function clearExpiry() {
+  tokensState.expiresDate = ''
+  tokensState.expiresHour = '00'
+  tokensState.expiresMinute = '00'
+  expiresDateInput.value.focus()
+}
+
+function createToken() {
+  if (expiresDateInput.value.reportValidity()) return generateToken()
+}
 
 const preview = computed(() => scopePreview())
 const scopeDialog = ref(null)

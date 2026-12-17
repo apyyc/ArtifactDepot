@@ -27,7 +27,9 @@ export const tokensState = reactive({
   user: '',
   customToken: '',
   role: 'user',
-  expires: '',
+  expiresDate: '',
+  expiresHour: '00',
+  expiresMinute: '00',
   description: '',
   scopes: [],
   generating: false,
@@ -282,6 +284,16 @@ export async function generateToken() {
     toast('请填写用户名', false)
     return
   }
+  const { expiresDate, expiresHour, expiresMinute } = tokensState
+  let expiresAt = ''
+  if (expiresDate) {
+    const expires = new Date(`${expiresDate}T${expiresHour}:${expiresMinute}`)
+    if (expires.getHours() !== Number(expiresHour) || expires.getMinutes() !== Number(expiresMinute)) {
+      toast('所选过期时间在本地时区无效，请重新选择', false)
+      return
+    }
+    expiresAt = expires.toISOString()
+  }
   const scopes = collectScopes()
   const role = tokensState.role
   if (!scopes.length && role !== 'custom') {
@@ -317,7 +329,7 @@ export async function generateToken() {
         scopes,
         allow_buckets: buckets,
         allow_prefixes: prefixes,
-        expires_at: tokensState.expires.trim(),
+        expires_at: expiresAt,
         description: tokensState.description.trim(),
       },
     })
