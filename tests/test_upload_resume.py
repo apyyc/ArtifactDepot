@@ -239,9 +239,8 @@ def test_resume_auto_find_by_bucket_key_size(env):
 # ---------------------------------------------------------------------------
 
 def test_chunk_incoming_and_complete_atomic(env):
-    top_chunk = 1 * 1024 * 1024
     with _client() as c:
-        d = _init_ok(c, bucket="b", key="chunks/out.bin", size=2 * top_chunk)
+        d = _init_ok(c, bucket="b", key="chunks/out.bin", size=5)
         uid = d["upload_id"]
         sess = env["depot"] / "b" / "chunks" / env["internal"] / uid
 
@@ -265,6 +264,29 @@ def test_chunk_incoming_and_complete_atomic(env):
             "会话删空后 .artifactdepot-uploads 应一并删除"
         assert not list(env["depot"].rglob(".merged"))
         assert not list(env["depot"].rglob("*.part*"))
+
+
+@pytest.mark.parametrize("last_part", [b"a", b"abcd"])
+def test_complete_checks_declared_size_and_allows_repair(env, last_part):
+    with _client() as c:
+        assert _upload(c, "b", "target.bin", b"old").status_code == 200
+        uid = _init_ok(c, bucket="b", key="target.bin", size=5)["upload_id"]
+        _chunk_ok(c, uid, 0, b"ab")
+        _chunk_ok(c, uid, 1, last_part)
+        target = env["depot"] / "b" / "target.bin"
+        session = target.parent / env["internal"] / uid
+
+        response = _complete(c, uid, "b", "target.bin", 2)
+        assert response.status_code == 400
+        assert "大小" in _detail(response)
+        assert target.read_bytes() == b"old"
+        assert (session / "chunk_1.part").read_bytes() == last_part
+        assert not (session / ".merged").exists()
+
+        _chunk_ok(c, uid, 1, b"cde")
+        assert _complete(c, uid, "b", "target.bin", 2).status_code == 200
+        assert target.read_bytes() == b"abcde"
+        assert not session.exists()
 
 
 def test_complete_writes_source_and_note_metadata(env):
@@ -440,10 +462,9 @@ def test_ttl_cleanup_updates_registry(env):
 # ---------------------------------------------------------------------------
 
 def test_no_system_tmp_residue(env):
-    top_chunk = 1 * 1024 * 1024
     with _client() as c:
         before = set(env["systmp"].iterdir())
-        d = _init_ok(c, bucket="b", key="nontmp/out.bin", size=2 * top_chunk)
+        d = _init_ok(c, bucket="b", key="nontmp/out.bin", size=4)
         uid = d["upload_id"]
         _chunk_ok(c, uid, 0, b"aa")
         _chunk_ok(c, uid, 1, b"bb")

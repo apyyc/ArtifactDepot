@@ -339,7 +339,8 @@ GET /api/objects/download-bulk?bucket=<bucket>&prefix=<prefix>
 - 隐藏项（`.` 开头，含 `.keep`、`.warehouse.json`）与符号链接跳过，不跟随。
 - 空目录、不存在或不是目录 → `404`；`prefix` 解析后越出 bucket → `400`。
 - 单次 `files+dirs` 上限 100000，超出 `400`。
-- 失败请求不写审计、不计下载指标；ZIP 不支持 Range。
+- 目录扫描失败不写审计、不计下载指标。流式 ZIP 不支持 Range。
+- 唯一文件直下与普通文件下载按相同规则审计。GET 返回 206 时记录实际文件区间的总字节数，重叠部分只计一次。区间无效返回 400 或 416 时记录 0 字节，不增加下载指标。POST 忽略 Range，GET 的 If-Range 不匹配时也按完整文件返回和记账。304 记 0 字节。
 - 目录签名链接（§2.8.1）的成品下载保持同一语义：唯一可见文件直下 / 其他 ZIP；但成品是后台预打包的真实文件，支持 `HEAD/Range/ETag`。
 
 ### 2.11.1 下载选中项
@@ -440,7 +441,7 @@ POST /api/objects/complete
 
 **响应**：`data={bucket,key,size,sha256}`。
 
-规则：分片缺片、`total_chunks` 越界、超出 `max_upload_mb`、`overwrite=false` 冲突会保留会话；目标 key 是目录属不可恢复冲突（`409`），会清理会话；成功后会话删除。
+规则：会话声明正数 `size` 时，按本次合并的分片核对总字节数。大小不符返回 `400`，保留会话及已上传分片，不覆盖原文件。未声明或 `size=0` 时不校验总字节数。分片缺片、`total_chunks` 越界、超出 `max_upload_mb`、`overwrite=false` 冲突会保留会话；目标 key 是目录属不可恢复冲突（`409`），会清理会话；成功后会话删除。
 
 ### 3.4 取消上传
 

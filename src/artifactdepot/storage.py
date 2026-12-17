@@ -2593,6 +2593,9 @@ def finalize_chunk_upload(upload_id: str, bucket: str, key: str, total_chunks: i
     total_size = _sum_chunk_sizes(d, total_chunks)
     if max_mb and total_size > max_mb * 1024 * 1024:
         raise HTTPException(413, detail=f"超过单文件上传上限 {max_mb}MB")
+    declared_size = int(meta.get("size") or 0)
+    if declared_size > 0 and total_size != declared_size:
+        raise HTTPException(400, detail=f"分片总大小 {total_size} 与声明大小 {declared_size} 不符")
 
     merged = d / _MERGED_NAME
     keep_session = False

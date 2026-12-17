@@ -21,6 +21,7 @@ from urllib.parse import urlencode
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, Response, UploadFile
 from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, field_validator
+from starlette.responses import MalformedRangeHeader, RangeNotSatisfiable
 
 from artifactdepot import netutil, packaging, storage, zipstream
 from artifactdepot.auth import (
@@ -90,36 +91,41 @@ def _file_etag(path: Path) -> str:
     return '"' + hashlib.md5(base.encode(), usedforsecurity=False).hexdigest() + '"'
 
 
-def _range_span(range_header: str, total: int):
-    """解析单区间 Range（bytes=a-b / bytes=a- / bytes=-n），返回 (start, end) 闭区间。
-
-    分块并发下载按单区间请求；多区间（逗号列表）或非法/不可满足的区间返回 None，
-    由 Starlette FileResponse 自行返回 400/416。审计只记录可解析区间的实际字节数。
-    """
-    if not range_header or total <= 0:
-        return None
-    value = range_header.strip()
-    if not value.lower().startswith("bytes="):
-        return None
-    spec = value[len("bytes="):].strip()
-    if not spec or "," in spec:
-        return None
-    first, sep, last = spec.partition("-")
-    if not sep:
-        return None
+def _file_download(request: Request, path: Path, bucket: str, key: str,
+                   actor: str, etag: str, *, bulk: bool = False) -> FileResponse:
+    """普通下载与目录单文件直下共用响应和审计，按实际请求的文件字节计数。"""
     try:
-        if first == "":
-            suffix = int(last)
-            if suffix <= 0:
-                return None
-            return max(0, total - suffix), total - 1
-        start = int(first)
-        end = int(last) if last else total - 1
-        if start < 0 or end < start or start >= total:
-            return None
-        return start, min(end, total - 1)
-    except ValueError:
-        return None
+        info = path.stat()
+    except OSError:
+        raise HTTPException(404, detail=f"对象不存在：{bucket}/{key}")
+    response = FileResponse(path, stat_result=info, filename=_safe_header_filename(path.name),
+                            media_type=mimetypes.guess_type(path.name)[0] or "application/octet-stream",
+                            headers={"ETag": etag} if etag else {})
+    extra = {"bulk": True, "mode": "file"} if bulk else {}
+    size = info.st_size
+    counted = True
+    header = request.headers.get("range")
+    condition = request.headers.get("if-range")
+    if request.method == "HEAD":
+        extra["head"] = True
+        size, counted = 0, False
+    elif request.method == "GET" and header is not None and (
+            condition is None or response._should_use_range(condition)):
+        # 复用 FileResponse 的半开区间和重叠合并规则。空列表表示回退到整件。
+        try:
+            ranges = response._parse_range_header(header, size)
+        except (MalformedRangeHeader, RangeNotSatisfiable):
+            ranges = []
+            size, counted = 0, False
+        if ranges or not counted:
+            extra.update(partial=True, range=header)
+            size = sum(end - start for start, end in ranges)
+
+    storage.audit("download", bucket, key, actor, _client_ip(request), size=size,
+                  public_ip=_public_ip(request), extra=extra)
+    if counted:
+        DOWNLOADS.inc()
+    return response
 
 
 # 读接口鉴权统一走 auth.optional_read_principal（fail-closed）：
@@ -413,40 +419,12 @@ async def download(
                       size=0, public_ip=_public_ip(request), extra=extra)
         return Response(status_code=304, headers={"ETag": etag})
 
-    try:
-        total = p.stat().st_size
-    except OSError:
-        raise HTTPException(404, detail=f"对象不存在：{bucket}/{key}")
-    ip = _client_ip(request)
-    public_ip = _public_ip(request)
-    range_header = request.headers.get("range", "").strip()
-
     if link is not None and not is_head:
         ok, actor, err = storage.consume_signed_link(link, tk or "", bucket, key)
         if not ok:
             raise HTTPException(401, detail=err)
 
-    if is_head:
-        # 分块下载的元信息探测：只返回头（Content-Length/Accept-Ranges/ETag），不算一次下载
-        storage.audit("download", bucket, key, actor=actor, ip=ip, size=0,
-                      public_ip=public_ip, extra={"head": True})
-    elif range_header:
-        # 分块并发下载：每个 Range 请求写一条审计，size 记实际区间字节数（不再记整文件大小）
-        span = _range_span(range_header, total)
-        sent = (span[1] - span[0] + 1) if span else 0
-        storage.audit("download", bucket, key, actor=actor, ip=ip, size=sent,
-                      public_ip=public_ip,
-                      extra={"partial": True, "range": range_header})
-        if span is not None:
-            DOWNLOADS.inc()
-    else:
-        storage.audit("download", bucket, key, actor=actor, ip=ip, size=total,
-                      public_ip=public_ip)
-        DOWNLOADS.inc()
-
-    media = mimetypes.guess_type(p.name)[0] or "application/octet-stream"
-    return FileResponse(p, media_type=media, filename=_safe_header_filename(p.name),
-                        headers={"ETag": etag} if etag else {})
+    return _file_download(request, p, bucket, key, actor, etag)
 
 
 @router.get("/download-bulk", response_class=Response, responses=FILE_DOWNLOAD_RESPONSES,
@@ -467,23 +445,15 @@ async def download_bulk(request: Request, bucket: str, prefix: str = "",
     scan = storage.bulk_download_scan(bucket, prefix, decode=decode)
     single = scan["single_file"]
     if single is not None:
-        ip = _client_ip(request)
-        public_ip = _public_ip(request)
         key = scan["single_file_key"]
         p = single["path"]
         etag = storage.object_etag(bucket, key, decode=False)
         if _etag_matches(request.headers.get("if-none-match", ""), etag):
-            storage.audit("download", bucket, key, actor.actor, ip, size=0,
-                          public_ip=public_ip,
+            storage.audit("download", bucket, key, actor.actor, _client_ip(request), size=0,
+                          public_ip=_public_ip(request),
                           extra={"bulk": True, "mode": "file", "not_modified": True})
             return Response(status_code=304, headers={"ETag": etag} if etag else {})
-        storage.audit("download", bucket, key, actor.actor, ip,
-                      size=single["size"], public_ip=public_ip,
-                      extra={"bulk": True, "mode": "file"})
-        DOWNLOADS.inc()
-        media = mimetypes.guess_type(p.name)[0] or "application/octet-stream"
-        return FileResponse(p, media_type=media, filename=_safe_header_filename(p.name),
-                            headers={"ETag": etag} if etag else {})
+        return _file_download(request, p, bucket, key, actor.actor, etag, bulk=True)
 
     return _download_zip(request, actor, bucket, scan["prefix"], scan["root_name"], scan["entries"])
 
@@ -508,12 +478,20 @@ def _download_zip(request: Request, actor: Principal, bucket: str, prefix: str,
 
 
 @router.post("/download-selection", include_in_schema=False)
-async def download_selection(request: Request, bucket: str = Form(...),
-                             keys: list[str] = Form(..., min_length=1)):
+async def download_selection(request: Request):
     """将同一目录下勾选的条目打成一个流式 ZIP。"""
-    actor = await require_principal(request, allow_form=True)
-    ensure_scope(actor, "object:download")
     limit = storage.MAX_BULK_DOWNLOAD_ITEMS
+    # 每项一个 keys 字段，另有 bucket 和 token。仅此路由调整表单字段数上限。
+    async with request.form(max_fields=limit + 2, max_files=0, max_part_size=16 * 1024) as form:
+        bucket = form.get("bucket")
+        keys = form.getlist("keys")
+        if not bucket or not keys:
+            raise HTTPException(422, detail=[
+                {"type": "missing", "loc": ["body", field], "msg": "Field required", "input": None}
+                for field, value in (("bucket", bucket), ("keys", keys)) if not value
+            ])
+        actor = await require_principal(request, allow_form=True)
+    ensure_scope(actor, "object:download")
     if len(keys) > limit:
         raise HTTPException(400, detail=f"所选条目超过 {limit} 项")
     selected = list(dict.fromkeys(storage.validate_key(key, decode=False) for key in keys))

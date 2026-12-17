@@ -233,10 +233,12 @@ def test_single_file_direct_download(ctx):
     # 审计：action=download + extra.bulk=true / mode=file
     rows = _audit(depot)
     assert len(rows) == n_audit + 2
+    assert rows[-2]["size"] == len(b"HELLO-DIRECT")
+    assert rows[-1]["size"] == 5 and rows[-1]["partial"] is True
+    assert rows[-1]["range"] == "bytes=0-4"
     for row in rows[n_audit:]:
         assert row["action"] == "download"
         assert row["bucket"] == "demo" and row["key"] == "only.txt"
-        assert row["size"] == len(b"HELLO-DIRECT")
         assert row["bulk"] is True and row["mode"] == "file"
     # 指标：每次成功直下 +1
     assert _metric(c, "artifactdepot_objects_downloaded_total") == d0 + 2
@@ -641,3 +643,50 @@ def test_zip_stream_abort_marks_audit_once(tmp_path):
     assert aborted is True
     assert files == 0, "中断时尚未完成任何文件条目"
     assert sent > 0
+
+
+def test_form_download_audits_full_response_even_with_range(ctx):
+    c, depot, _ = ctx
+    _up(c, "demo", "file.txt", b"FULL")
+    response = c.post("/api/objects/download", data={
+        "bucket": "demo", "key": "file.txt", "token": ADMIN,
+    }, headers={"Range": "bytes=0-0"})
+    assert response.status_code == 200 and response.content == b"FULL"
+    event = _audit(depot)[-1]
+    assert event["size"] == 4 and not event.get("partial")
+
+
+def test_selection_accepts_large_form_before_deduplication(ctx):
+    c, _, _ = ctx
+    _up(c, "demo", "file.txt", b"ONE")
+    data = {"bucket": "demo", "keys": ["file.txt"] * 1000, "token": ADMIN}
+    with _zip_of(c.post("/api/objects/download-selection", data=data)) as archive:
+        assert archive.namelist() == ["demo/", "demo/file.txt"]
+        assert archive.read("demo/file.txt") == b"ONE"
+
+
+def test_selection_missing_fields_reports_each_parameter(ctx):
+    c, _, _ = ctx
+    response = c.post("/api/objects/download-selection", data={"token": ADMIN})
+    assert response.status_code == 422
+    assert [error["loc"] for error in response.json()["detail"]] == [
+        ["body", "bucket"], ["body", "keys"],
+    ]
+
+
+@pytest.mark.parametrize("endpoint", [BULK, "/api/objects/download"])
+def test_file_range_audit_follows_response(ctx, endpoint):
+    c, depot, _ = ctx
+    _up(c, "demo", "file.txt", b"abcdef")
+    params = {"bucket": "demo", "token": ADMIN}
+    if endpoint != BULK:
+        params["key"] = "file.txt"
+    headers = {"Range": "bytes=0-1", "If-Range": '"obsolete"'}
+    r = c.get(endpoint, params=params, headers=headers)
+    assert r.status_code == 200 and r.content == b"abcdef"
+    event = _audit(depot)[-1]
+    assert event["size"] == 6 and not event.get("partial")
+
+    r = c.get(endpoint, params=params, headers={"Range": "bytes=0-1,4-5"})
+    assert r.status_code == 206 and r.headers["content-type"].startswith("multipart/byteranges")
+    assert _audit(depot)[-1]["size"] == 4

@@ -179,7 +179,7 @@ def test_empty_list_and_completed_sessions_not_listed(ctx):
     assert c.get("/api/objects/uploads", params={"token": tok}).json()["data"] == {
         "items": [], "count": 0}
     # 完成上传后会话被删除，不应再出现在未完成列表
-    uid = _init(c, tok, key="done.bin", size=CHUNK)
+    uid = _init(c, tok, key="done.bin", size=1024)
     _chunk(c, tok, uid, data=b"z" * 1024)
     r = c.post("/api/objects/complete", params={"token": tok},
                data={"upload_id": uid, "bucket": "demo", "key": "done.bin",
