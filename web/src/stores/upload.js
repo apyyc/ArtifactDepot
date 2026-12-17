@@ -156,6 +156,11 @@ export function upItemLabel(item) {
       : '失败：' + (item.reason || '未知错误')
   }
   if (item.phase === 'queued') return item.paused ? '排队中（已暂停）' : '排队中'
+  if (item.totalChunks) {
+    const count = item.uploaded.size
+    if (item.paused) return `已暂停，已传 ${count}/${item.totalChunks} 片`
+    if (count === item.totalChunks) return '正在合并分片'
+  }
   if (item.paused) return '已暂停 ' + fmtSize(item.loaded) + ' / ' + fmtSize(item.file.size)
   return '上传中 ' + fmtSize(item.loaded) + ' / ' + fmtSize(item.file.size)
 }
@@ -260,8 +265,7 @@ function uploadOne(item, token) {
     xhr.timeout = uploadTimeoutMs()
     xhr.upload.onprogress = (event) => {
       if (!event.lengthComputable) return
-      item.loaded = event.loaded
-      item.pct = Math.round(event.loaded / event.total * 100)
+      updateProgress(item, Math.floor(file.size * event.loaded / event.total))
     }
     const fail = (reason) => {
       item.xhr = null
@@ -389,7 +393,7 @@ function sendChunk(item, token, index) {
     xhr.timeout = uploadTimeoutMs()
     xhr.upload.onprogress = (event) => {
       if (!event.lengthComputable) return
-      item.chunkLoaded[index] = event.loaded
+      item.chunkLoaded[index] = Math.floor(blob.size * event.loaded / event.total)
       recalcChunked(item)
     }
     xhr.onload = () => {
@@ -418,8 +422,13 @@ function recalcChunked(item) {
   const total = item.totalChunks || 0
   let loaded = 0
   for (let index = 0; index < total; index += 1) loaded += item.chunkLoaded[index] || 0
+  updateProgress(item, loaded)
+}
+
+function updateProgress(item, loaded) {
+  // 直传或合并成功后才由队列标记为 100%。
   item.loaded = Math.min(loaded, item.file.size)
-  item.pct = item.file.size ? Math.round(item.loaded / item.file.size * 100) : 0
+  item.pct = item.file.size ? Math.min(99, Math.floor(item.loaded / item.file.size * 100)) : 0
 }
 
 async function uploadOneChunked(item, token) {

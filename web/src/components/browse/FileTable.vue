@@ -5,7 +5,7 @@
   <table id="tbl">
     <thead>
       <tr>
-        <th class="selection-cell">
+        <th v-if="selectable" class="selection-cell">
           <input
             type="checkbox"
             aria-label="全选已加载的条目"
@@ -18,21 +18,21 @@
         <th class="file-name-cell">名称</th>
         <th>大小</th>
         <th>时间</th>
-        <th>来源</th>
-        <th>上传者</th>
-        <th class="file-action-cell">操作</th>
+        <th class="entry-extra">来源</th>
+        <th class="entry-extra">上传者</th>
+        <th v-if="hasActions" class="file-action-cell">操作</th>
       </tr>
     </thead>
     <tbody>
       <tr v-if="prefix && canGoUp">
-        <td></td>
-        <td colspan="6">
+        <td v-if="selectable"></td>
+        <td :colspan="hasActions ? 6 : 5">
           <a class="dir" href="#" @click.prevent="$emit('up')">.. 上一级</a>
         </td>
       </tr>
 
       <tr v-for="item in items" :key="item.key">
-        <td class="selection-cell">
+        <td v-if="selectable" class="selection-cell">
           <input
             type="checkbox"
             :aria-label="'选择 ' + item.name + (item.is_dir ? '/' : '')"
@@ -41,31 +41,31 @@
             @change="$emit('select', item.key, $event.target.checked)"
           />
         </td>
-        <td>
+        <td class="entry-name">
           <a v-if="item.is_dir" class="dir" href="#" @click.prevent="$emit('enter', item.key)">{{ item.name }}/</a>
           <template v-else>{{ item.name }}</template>
         </td>
-        <td>{{ fmtSize(item.size) }}</td>
-        <td class="muted">{{ fmtTime(item.mtime) }}</td>
+        <td class="entry-size">{{ fmtSize(item.size) }}</td>
+        <td class="muted entry-time">{{ fmtTime(item.mtime) }}</td>
         <template v-if="item.is_dir">
-          <td>-</td>
-          <td>-</td>
+          <td class="entry-extra">-</td>
+          <td class="entry-extra">-</td>
         </template>
         <template v-else>
-          <td class="muted" :title="item.source_url || ''">{{ (item.source_url || '').slice(0, 28) }}</td>
-          <td class="muted">{{ item.uploader || '-' }}</td>
+          <td class="muted entry-extra" :title="item.source_url || ''">{{ (item.source_url || '').slice(0, 28) }}</td>
+          <td class="muted entry-extra">{{ item.uploader || '-' }}</td>
         </template>
-        <td class="file-action-cell">
+        <td v-if="hasActions" class="file-action-cell">
           <div class="file-actions">
-            <button type="button" @click="$emit('download', item.key, !!item.is_dir)">下载</button>
-            <button type="button" @click="$emit('presign', item.key, item.is_dir ? 'dir' : 'file')">签名链接</button>
-            <button type="button" class="file-action-danger" :disabled="selectionDisabled" @click="$emit('delete', item.key, item.is_dir ? 'dir' : 'file')">删除</button>
+            <button v-if="canDownload" type="button" @click="$emit('download', item.key, !!item.is_dir)">下载</button>
+            <button v-if="canSign" type="button" @click="$emit('presign', item.key, item.is_dir ? 'dir' : 'file')">签名链接</button>
+            <button v-if="canDelete" type="button" class="file-action-danger" :disabled="selectionDisabled" @click="$emit('delete', item.key, item.is_dir ? 'dir' : 'file')">删除</button>
           </div>
         </td>
       </tr>
 
       <tr v-if="truncated">
-        <td colspan="7" class="muted">
+        <td :colspan="selectable ? 7 : hasActions ? 6 : 5" class="muted">
           已显示 {{ items.length }} / {{ total }} 项
           <a href="#" @click.prevent="$emit('load-more')">加载更多</a>
         </td>
@@ -81,6 +81,9 @@ import { fmtSize, fmtTime } from '../../utils/format'
 defineOptions({ name: 'FileTable' })
 
 const props = defineProps({
+  canDownload: { type: Boolean, default: true },
+  canDelete: { type: Boolean, default: true },
+  canSign: { type: Boolean, default: true },
   items: { type: Array, default: () => [] },
   prefix: { type: String, default: '' },
   canGoUp: { type: Boolean, default: true },
@@ -90,6 +93,8 @@ const props = defineProps({
   selectionDisabled: { type: Boolean, default: false },
 })
 
+const selectable = computed(() => props.canDownload || props.canDelete)
+const hasActions = computed(() => selectable.value || props.canSign)
 const selectedCount = computed(() => props.items.filter((item) => props.selectedKeys.has(item.key)).length)
 const allSelected = computed(() => props.items.length > 0 && selectedCount.value === props.items.length)
 
@@ -142,24 +147,54 @@ defineEmits(['up', 'enter', 'download', 'presign', 'delete', 'load-more', 'selec
   outline-offset: -2px;
 }
 
-@media (max-width: 600px) {
-  th {
+.dir {
+  color: #155baa;
+}
+
+@media (max-width: 820px) {
+  .entry-extra {
+    display: none;
+  }
+}
+
+@media (max-width: 640px) {
+  thead, tbody {
+    display: block;
+  }
+
+  tr {
+    display: grid;
+    grid-template-columns: 32px minmax(0, 1fr) auto;
+    align-items: center;
+    border-bottom: 1px solid #e0e6ee;
+    padding: 6px 0;
+  }
+
+  td, th {
+    padding: 4px;
+    border: 0;
+  }
+
+  th:not(.selection-cell, .file-name-cell) {
+    display: none;
+  }
+
+  .entry-name, .file-name-cell {
+    grid-column: 2;
+    font-weight: 600;
+  }
+
+  .entry-size {
     white-space: nowrap;
+    font-size: 12px;
   }
 
-  td:nth-child(3),
-  td:nth-child(4) {
-    white-space: nowrap;
+  .entry-time, .file-action-cell, td[colspan] {
+    grid-column: 2 / -1;
   }
 
-  .file-action-cell {
-    position: sticky;
-    right: 0;
-    box-shadow: -1px 0 #ebeef5;
-  }
-
-  td.file-action-cell {
-    background: #fff;
+  .file-actions button {
+    min-height: 38px;
   }
 }
 </style>

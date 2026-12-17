@@ -5,8 +5,8 @@
   <div v-if="upItems.length" id="upQueue">
     <div v-for="item in upItems" :key="item.uid" class="up-item">
       <span class="nm" :title="item.file.name">{{ item.file.name }}</span>
-      <progress :value="item.pct" max="100"></progress>
-      <span class="st" :class="statusClass(item)">{{ upItemLabel(item) }}</span>
+      <progress :value="item.pct" max="100" :aria-label="item.file.name + ' 上传进度'"></progress>
+      <span class="st" :class="statusClass(item)">{{ item.pct }}% · {{ upItemLabel(item) }}</span>
 
       <template v-if="item.phase === 'queued' || item.phase === 'running'">
         <button
@@ -45,3 +45,49 @@ function statusClass(item) {
   return item.paused ? 'paused' : ''
 }
 </script>
+
+<style scoped>
+#upQueue .up-item {
+  flex-wrap: wrap;
+  padding: 10px 0;
+  border-top: 1px solid #e2e8f0;
+}
+
+#upQueue .nm {
+  flex: 1 1 150px;
+  font-weight: 600;
+}
+
+#upQueue progress {
+  min-width: 90px;
+  accent-color: #205ebc;
+}
+
+#upQueue .st {
+  flex: 1 1 200px;
+  overflow-wrap: anywhere;
+}
+
+#upQueue .st.paused {
+  color: #945505;
+}
+
+#upQueue .st.ok {
+  color: #267346;
+}
+
+#upQueue .up-act {
+  min-height: 34px;
+  color: #175eac;
+}
+
+@media (max-width: 640px) {
+  #upQueue .nm,
+  #upQueue progress,
+  #upQueue .st {
+    flex-basis: 100%;
+    text-align: left;
+    min-width: 0;
+  }
+}
+</style>

@@ -11,8 +11,9 @@
       <div class="browse-toolbar">
         <span class="browse-path">位置：{{ crumb }}</span>
         <div class="browse-actions">
-          <button class="ghost" type="button" @click="mkdirVisible = true">新建目录</button>
+          <button v-if="can('object:mkdir')" class="ghost" type="button" @click="mkdirVisible = true">新建目录</button>
           <button
+            v-if="can('object:download')"
             id="downloadDirBtn"
             class="ghost"
             type="button"
@@ -20,7 +21,8 @@
             @click="downloadDir()"
           >下载本目录</button>
         </div>
-        <div id="bulkOps" class="browse-actions">
+        <details v-if="can('object:delete_bulk')" id="bulkOps">
+          <summary>批量清理</summary>
           <button
             class="danger"
             type="button"
@@ -35,13 +37,13 @@
             title="递归删除当前目录下的全部文件与子目录；当前目录本身保留"
             @click="openBulk('all')"
           >删除本目录全部内容</button>
-        </div>
+        </details>
       </div>
 
-      <div class="browse-actions selection-actions">
+      <div v-if="can('object:download') || can('object:delete')" class="browse-actions selection-actions">
         <span aria-live="polite">已选 {{ selectedItems.length }} 项</span>
-        <button class="ghost" type="button" :disabled="!selectedItems.length || deleteSelectionBusy" @click="onDownloadSelection">下载所选</button>
-        <button class="danger" type="button" :disabled="!selectedItems.length || deleteSelectionBusy" @click="onDeleteSelection">删除所选</button>
+        <button v-if="can('object:download')" class="ghost" type="button" :disabled="!selectedItems.length || deleteSelectionBusy" @click="onDownloadSelection">下载所选</button>
+        <button v-if="can('object:delete')" class="danger" type="button" :disabled="!selectedItems.length || deleteSelectionBusy" @click="onDeleteSelection">删除所选</button>
         <button v-if="selectedItems.length" class="ghost" type="button" :disabled="deleteSelectionBusy" @click="selectedKeys.clear()">取消选择</button>
       </div>
       <div v-if="deleteSelectionResult" class="selection-result" role="status">
@@ -54,6 +56,9 @@
       <div class="browse-table">
         <FileTable
           :items="browseState.items"
+          :can-download="can('object:download')"
+          :can-delete="can('object:delete')"
+          :can-sign="can('link:create')"
           :prefix="browseState.prefix"
           :can-go-up="canGoUp"
           :truncated="browseState.truncated"
@@ -258,6 +263,16 @@ watch(() => settings.ui.file_page_size, (size) => {
 
 .browse-actions {
   gap: 6px;
+}
+
+#bulkOps summary {
+  cursor: pointer;
+  color: #a03936;
+  padding: 8px 2px;
+}
+
+#bulkOps button {
+  margin: 4px;
 }
 
 .browse-table {

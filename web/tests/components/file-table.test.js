@@ -20,6 +20,14 @@ const items = [
 ]
 
 describe('FileTable', () => {
+  it('hides unavailable transfer and destructive actions for a viewer', () => {
+    const wrapper = mount(FileTable, {
+      props: { items, canDownload: false, canDelete: false, canSign: false },
+    })
+    expect(wrapper.findAll('button, input[type=checkbox]')).toHaveLength(0)
+    expect(wrapper.text()).toContain('a.txt')
+  })
+
   it('offers selection for files and directories and marks partial selection', async () => {
     const wrapper = mount(FileTable, {
       props: { items, prefix: 'root', truncated: true, selectedKeys: new Set(['dir/']) },

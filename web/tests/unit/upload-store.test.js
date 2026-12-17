@@ -153,6 +153,12 @@ describe('upload store', () => {
 
   it('uploads a large file in chunks and completes the session', async () => {
     settings.upload.chunk_size = 4
+    let merging
+    const respond = fetchMock.getMockImplementation()
+    fetchMock.mockImplementation((url, ...args) => {
+      if (String(url).includes('/api/objects/complete')) merging = upItems[0].pct
+      return respond(url, ...args)
+    })
     const file = new File([new Uint8Array(10)], 'large.bin', { lastModified: 456 })
     enqueueFiles([file])
 
@@ -166,6 +172,8 @@ describe('upload store', () => {
       return String(url).includes('/api/objects/complete')
     })
     expect(completeCall).toBeTruthy()
+    expect(merging).toBeLessThan(100)
+    expect(upItems[0].pct).toBe(100)
     expect(upItems[0].upload_id).toBe('')
   })
 

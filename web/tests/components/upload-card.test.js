@@ -97,6 +97,16 @@ describe('UploadCard', () => {
     expect(wrapper.get('summary').text()).toBe('上传、续传与下载说明')
   })
 
+  it('opens the file picker from the main upload action', async () => {
+    setToken('admin')
+    browseState.bucket = 'demo'
+    const wrapper = mount(UploadCard)
+    const choose = vi.spyOn(wrapper.get('#upFile').element, 'click')
+    await wrapper.get('#upBtn').trigger('click')
+    expect(choose).toHaveBeenCalledOnce()
+    wrapper.unmount()
+  })
+
   it('adds the configured file concurrency to the select options', async () => {
     publicCatalog.value = { upload: { file_concurrency: 7 } }
     const wrapper = mount(UploadCard)

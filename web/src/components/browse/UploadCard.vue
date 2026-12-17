@@ -3,30 +3,25 @@
 
 <template>
   <div class="card" id="dropZoneCard">
-    <h3 class="card-title">上传文件</h3>
+    <div class="upload-heading">
+      <h3 class="card-title">上传文件</h3>
+      <span v-if="canUpload" id="upTarget">保存到 {{ targetText }}</span>
+    </div>
     <div class="upload-fields">
-      <input
-        id="upFile"
-        ref="fileInput"
-        type="file"
-        multiple
-        :disabled="!canUpload"
-        @change="onFilesPicked"
-      />
-      <label>来源<input v-model="source" placeholder="可选，来源链接或说明" /></label>
-      <label>备注<input v-model="note" placeholder="可选，一句话备注" /></label>
-      <div class="upload-submit">
-        <label>文件并发数
-          <select v-model.number="concurrency">
-            <option v-for="value in concurrencyOptions" :key="value" :value="value">{{ value }}</option>
-          </select>
-        </label>
-        <button
-          id="upBtn"
-          type="button"
-          :disabled="!canUpload"
-          @click="doUpload"
-        >上传</button>
+      <label>来源<input v-model="source" placeholder="可选，来源链接或说明" maxlength="512" /></label>
+      <label>备注<input v-model="note" placeholder="可选，最多 200 字" maxlength="200" /></label>
+      <label>文件并发数
+        <select v-model.number="concurrency">
+          <option v-for="value in concurrencyOptions" :key="value" :value="value">{{ value }}</option>
+        </select>
+      </label>
+    </div>
+    <div class="upload-picker">
+      <input id="upFile" ref="fileInput" type="file" hidden multiple :disabled="!canUpload" @change="onFilesPicked" />
+      <button id="upBtn" type="button" :disabled="!canUpload" @click="fileInput.click()">选择文件并上传</button>
+      <div v-if="canUpload">
+        <strong>支持多选，也可拖入文件直接上传</strong>
+        <div class="muted">超过 {{ fmtSize(settings.upload.chunk_size) }} 自动分片，每个文件最多 {{ settings.upload.chunk_concurrency }} 路并发</div>
       </div>
     </div>
     <div v-if="!canUpload" class="muted" id="upTokenHint">
@@ -35,10 +30,6 @@
 
     <input id="upResumeFile" ref="resumeInput" type="file" style="display:none;" @change="onResumePicked" />
 
-    <div v-if="canUpload" class="upload-target muted">
-      上传到：<span id="upTarget">{{ targetText }}</span>
-    </div>
-    <div v-if="canUpload" class="muted">可多选文件，也可以拖到页面任意位置开始上传。</div>
     <details class="upload-help muted">
       <summary>上传、续传与下载说明</summary>
       <p>文件并发数控制同时上传的文件数量。大文件按服务端设置分片并发上传。暂停在当前分片完成后生效，继续上传时只补缺失的分片。</p>
@@ -56,6 +47,7 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 
 import { confirmDialog } from '../../composables/useConfirm'
+import { fmtSize } from '../../utils/format'
 import { toast } from '../../composables/useToast'
 import { browseState } from '../../stores/browse'
 import { currentToken, publicCatalog, settings } from '../../stores/session'
@@ -163,12 +155,6 @@ function onFilesPicked(event) {
   input.value = ''
 }
 
-function doUpload() {
-  if (!fileInput.value) return
-  enqueueFiles(fileInput.value.files)
-  fileInput.value.value = ''
-}
-
 async function onResumeRequest(uploadId) {
   const item = pendingUploads.find((entry) => entry && entry.upload_id === uploadId)
   if (!item) {
@@ -212,63 +198,92 @@ function onCancelRequest(uploadId) {
 </script>
 
 <style scoped>
-.upload-fields {
-  display: grid;
-  grid-template-columns: 1fr 1fr 1fr auto;
-  gap: 12px;
-  margin-bottom: 8px;
-}
-
-.upload-fields label,
-.upload-submit {
+.upload-heading,
+.upload-picker,
+.upload-fields label {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
   font-size: 13px;
+}
+
+.upload-heading {
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+
+.upload-heading h3 {
+  margin: 0;
   white-space: nowrap;
 }
 
-.upload-fields input,
-.upload-fields select,
-.upload-fields button {
-  box-sizing: border-box;
-  height: 38px;
+#upTarget {
+  overflow-wrap: anywhere;
+  color: #425d80;
 }
 
-.upload-fields input {
-  width: 100%;
+.upload-fields {
+  display: grid;
+  grid-template-columns: 1fr 1fr auto;
+  gap: 12px;
+}
+
+.upload-fields label {
+  white-space: nowrap;
   min-width: 0;
 }
 
+.upload-fields input,
 .upload-fields select {
-  background: #fff;
+  min-width: 0;
+  width: 100%;
+  height: 36px;
+  box-sizing: border-box;
+  background: white;
 }
 
-.upload-fields button:disabled {
-  background: #a0cfff;
-  border-color: #a0cfff;
+.upload-fields select {
+  width: 66px;
+}
+
+.upload-picker {
+  margin-top: 12px;
+  padding: 14px;
+  background: #f4f8ff;
+  border: 1px dashed #95b5e4;
+  border-radius: 8px;
+  gap: 16px;
+  line-height: 1.65;
+}
+
+.upload-picker button {
+  min-height: 40px;
+  color: white;
+  background: #205ebc;
+  border-color: #205ebc;
+}
+
+.upload-picker button:disabled {
+  opacity: .55;
   cursor: not-allowed;
 }
 
-@media (max-width: 820px) {
-  .upload-fields {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .upload-submit {
-    justify-content: space-between;
-  }
+.upload-picker .muted {
+  color: #506480;
 }
 
-@media (max-width: 520px) {
+@media (max-width: 640px) {
   .upload-fields {
     grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
   }
-}
 
-.upload-target {
-  margin-top: 4px;
-  overflow-wrap: anywhere;
+  .upload-picker {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+    text-align: center;
+  }
 }
 
 .upload-help {
