@@ -6,14 +6,14 @@
     <div class="access-field">
       <label for="upToken">访问令牌</label>
       <div class="access-input">
-        <TokenField id="upToken" :type="showToken ? 'text' : 'password'" placeholder="输入用户或管理员令牌" />
+        <TokenField id="upToken" :allowed="allowed" :type="showToken ? 'text' : 'password'" placeholder="输入用户或管理员令牌" />
         <button class="ghost" type="button" aria-controls="upToken" :aria-pressed="showToken" @click="showToken = !showToken">
           {{ showToken ? '隐藏 Token' : '显示 Token' }}
         </button>
       </div>
     </div>
 
-    <div class="access-field">
+    <div v-if="allowed" class="access-field">
       <label for="bucketList">Bucket（项目）</label>
       <select
         id="bucketList"
@@ -34,7 +34,7 @@
       </div>
     </div>
 
-    <div v-if="creating" class="modal-mask" @keydown.esc="creating = false">
+    <div v-if="allowed && creating" class="modal-mask" @keydown.esc="creating = false">
       <form class="modal" role="dialog" aria-modal="true" aria-label="新建桶" @submit.prevent="changeBucket(false)">
         <label for="newBucket">新建桶</label>
         <div class="row">
@@ -45,11 +45,11 @@
       </form>
     </div>
 
-    <p v-if="browseState.bucketError || linkError" class="access-error" role="alert">
+    <p v-if="allowed && (browseState.bucketError || linkError)" class="access-error" role="alert">
       {{ browseState.bucketError || linkError }}
     </p>
 
-    <div v-if="allowedPrefixes.length > 1" class="access-field">
+    <div v-if="allowed && allowedPrefixes.length > 1" class="access-field">
       <label for="allowedPrefix">授权目录</label>
       <select id="allowedPrefix" :value="selectedPrefix" @change="enterDir($event.target.value)">
         <option v-for="prefix in allowedPrefixes" :key="prefix" :value="prefix">{{ prefix }}/</option>
@@ -66,7 +66,8 @@ import { confirmDialog } from '../../composables/useConfirm'
 import { toast } from '../../composables/useToast'
 import TokenField from '../TokenField.vue'
 import { allowedPrefixes, browseState, enterDir, loadBuckets, openBucket } from '../../stores/browse'
-import { currentToken } from '../../stores/session'
+import { useTabAccess } from '../../composables/useTabAccess'
+import { can, currentToken } from '../../stores/session'
 import { activeTab, initialBucket } from '../../stores/ui'
 
 defineOptions({ name: 'BucketBar' })
@@ -74,10 +75,6 @@ defineOptions({ name: 'BucketBar' })
 const hasToken = computed(() => !!currentToken())
 const showToken = ref(false)
 const linkError = ref('')
-
-function can(scope) {
-  return browseState.scopes.includes('admin:*') || browseState.scopes.includes(scope)
-}
 
 const creating = ref(false)
 const name = ref('')
@@ -145,15 +142,11 @@ watch(currentToken, (token) => {
   name.value = ''
   if (!token) showToken.value = false
 })
-watch([currentToken, initialBucket, activeTab], ([token, bucket, tab], _, onCleanup) => {
-  if (tab !== 'browse') {
-    showToken.value = false
-    return
-  }
-  if (!token || (!bucket && browseState.bucketStatus === 'ready')) return
-  const timer = setTimeout(listBuckets, 350)
-  onCleanup(() => clearTimeout(timer))
-}, { immediate: true })
+watch(activeTab, () => { showToken.value = false })
+
+const allowed = useTabAccess('browse', ['bucket:list'], () => {
+  if (initialBucket.value || browseState.bucketStatus !== 'ready') listBuckets()
+})
 </script>
 
 <style scoped>

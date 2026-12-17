@@ -89,12 +89,16 @@ export async function request(path, {
   }
 }
 
+export async function fetchIdentity(token) {
+  const body = await request('/api/auth/check', { token, timeoutMs: 10000 })
+  return body?.data?.valid ? body.data : null
+}
+
 /** 轻量校验令牌；无效/过期/网络错误统一返回 null。 */
 export async function checkToken(token) {
   if (!token) return null
   try {
-    const body = await request('/api/auth/check', { token })
-    return body && body.data && body.data.valid ? body.data : null
+    return await fetchIdentity(token)
   } catch {
     return null
   }

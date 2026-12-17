@@ -5,9 +5,9 @@
   <div id="sec-browse">
     <BucketBar />
 
-    <UploadCard />
+    <UploadCard v-if="canUpload" />
 
-    <div v-if="browseState.bucket" class="card">
+    <div v-if="can('bucket:list') && can('object:list') && browseState.bucket" class="card">
       <div class="browse-toolbar">
         <span class="browse-path">位置：{{ crumb }}</span>
         <div class="browse-actions">
@@ -85,7 +85,7 @@ import { toast } from '../composables/useToast'
 import { browseState, canGoUp, deleteObject, enterDir, goUp, loadMore, refresh } from '../stores/browse'
 import { downloadDir, downloadFile, downloadSelection } from '../stores/download'
 import { openPresign } from '../stores/presign'
-import { currentToken, settings } from '../stores/session'
+import { can, canUpload, currentToken, settings } from '../stores/session'
 import BucketBar from '../components/browse/BucketBar.vue'
 import BulkDeleteDialog from '../components/browse/BulkDeleteDialog.vue'
 import FileTable from '../components/browse/FileTable.vue'

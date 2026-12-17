@@ -44,7 +44,7 @@ describe('browse store', () => {
   it('loads buckets', async () => {
     const fetchMock = vi.fn(async (url) => url === '/api/buckets'
       ? jsonResponse(['alpha', 'beta'])
-      : jsonResponse({ valid: true }))
+      : jsonResponse({ valid: true, scopes: ['bucket:list', 'object:list'] }))
     vi.stubGlobal('fetch', fetchMock)
 
     await loadBuckets()
@@ -58,11 +58,23 @@ describe('browse store', () => {
     expect(fetchMock.mock.calls[0][1].headers.Authorization).toBe('Bearer alpha-token')
   })
 
+  it('allows bucket selection without requesting files for upload-only access', async () => {
+    setToken('upload-only')
+    const fetchMock = vi.fn(async url => url === '/api/buckets'
+      ? jsonResponse(['demo'])
+      : jsonResponse({ valid: true, scopes: ['bucket:list', 'object:upload'] }))
+    vi.stubGlobal('fetch', fetchMock)
+    await loadBuckets()
+    await openBucket('demo')
+    expect(browseState.bucket).toBe('demo')
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual(['/api/auth/check', '/api/buckets'])
+  })
+
   it('uses the current bearer token for buckets and object pages', async () => {
     setToken(' scoped-token ')
     const fetchMock = vi.fn(async (url, options) => {
       expect(options.headers.Authorization).toBe('Bearer scoped-token')
-      if (url === '/api/auth/check') return jsonResponse({ valid: true })
+      if (url === '/api/auth/check') return jsonResponse({ valid: true, scopes: ['bucket:list', 'object:list'] })
       return url === '/api/buckets' ? jsonResponse(['demo']) : jsonResponse({ items: [] })
     })
     vi.stubGlobal('fetch', fetchMock)
@@ -80,7 +92,7 @@ describe('browse store', () => {
     setToken('old-token')
     const fetchMock = vi.fn(async (url) => url === '/api/buckets'
       ? jsonResponse(['demo'])
-      : jsonResponse({ valid: true }))
+      : jsonResponse({ valid: true, scopes: ['bucket:list', 'object:list'] }))
     vi.stubGlobal('fetch', fetchMock)
     await loadBuckets()
 
@@ -95,11 +107,10 @@ describe('browse store', () => {
 
     fetchMock.mockImplementation(async (url) => url === '/api/buckets'
       ? jsonResponse(['new-bucket'])
-      : jsonResponse({ valid: true }))
+      : jsonResponse({ valid: true, scopes: ['bucket:list', 'object:list'] }))
     await loadBuckets()
     responses[0](jsonResponse({ items: [{ key: 'old-file' }] }))
     responses[1](jsonResponse(['old-bucket']))
-    responses[2](jsonResponse({ valid: true }))
     await Promise.all([oldPage, oldBuckets])
 
     expect(browseState.items).toEqual([])
@@ -112,7 +123,7 @@ describe('browse store', () => {
     const fetchMock = vi.fn(async (url) => {
       const parsed = new URL(url, 'http://localhost')
       if (parsed.pathname === '/api/buckets') return jsonResponse(['demo'])
-      if (parsed.pathname === '/api/auth/check') return jsonResponse({ valid: true })
+      if (parsed.pathname === '/api/auth/check') return jsonResponse({ valid: true, scopes: ['bucket:list', 'object:list'] })
       const offset = Number(parsed.searchParams.get('offset'))
       if (offset === 0) {
         return jsonResponse({
@@ -174,7 +185,7 @@ describe('browse store', () => {
     const fetchMock = vi.fn(async (url) => {
       if (url === '/api/buckets') return jsonResponse(['demo'])
       if (url === '/api/auth/check') {
-        return jsonResponse({ valid: true, allow_prefixes: { demo: ['team/a', 'team/b'] } })
+        return jsonResponse({ valid: true, scopes: ['bucket:list', 'object:list'], allow_prefixes: { demo: ['team/a', 'team/b'] } })
       }
       return jsonResponse({ items: [] })
     })

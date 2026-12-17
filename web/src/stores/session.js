@@ -1,9 +1,9 @@
 // Copyright 2026 apyyc
 // SPDX-License-Identifier: Apache-2.0
 
-import { reactive, ref } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
 
-import { checkToken, request } from '../api/client'
+import { fetchIdentity, request } from '../api/client'
 
 /** 页面内存中的令牌；五个标签页共享，不写 localStorage。 */
 export const token = ref('')
@@ -82,10 +82,59 @@ export function currentToken() {
   return token.value.trim()
 }
 
-export async function refreshIdentity() {
-  identity.value = await checkToken(currentToken())
-  return identity.value
+export const authMessage = ref('')
+export const checking = ref(false)
+
+// 切换令牌或发起下一次查询后，旧请求不能再写回结果。
+export function createSessionLoad(reset) {
+  let latest = 0
+  watch(currentToken, () => {
+    latest++
+    reset?.()
+  }, { flush: 'sync' })
+  return () => {
+    const id = ++latest
+    return () => id === latest
+  }
 }
+
+const beginValidation = createSessionLoad(() => {
+  checking.value = false
+  identity.value = null
+  authMessage.value = ''
+})
+
+export async function refreshIdentity() {
+  const token = currentToken()
+  if (!token) return null
+  const isCurrent = beginValidation()
+  identity.value = null
+  checking.value = true
+  authMessage.value = '正在校验令牌…'
+  try {
+    const actor = await fetchIdentity(token)
+    if (!isCurrent()) return null
+    identity.value = actor
+    authMessage.value = actor ? '' : '令牌无效、已过期或已禁用'
+    return identity.value
+  } catch {
+    if (isCurrent()) {
+      authMessage.value = '令牌校验失败，请重试'
+    }
+    return null
+  } finally {
+    if (isCurrent()) checking.value = false
+  }
+}
+
+export function can(scope) {
+  const actor = identity.value
+  if (!actor) return false
+  const scopes = actor.scopes || []
+  return actor.is_admin || scopes.includes('*') || scopes.includes('admin:*') || scopes.includes(scope)
+}
+
+export const canUpload = computed(() => can('bucket:list') && (can('object:upload') || can('upload:initiate')))
 
 export async function loadPublicSettings() {
   const body = await request('/api/auth/permissions')

@@ -1,60 +1,58 @@
 // Copyright 2026 apyyc
 // SPDX-License-Identifier: Apache-2.0
 
-import { reactive, watch } from 'vue'
+import { reactive } from 'vue'
 
 import { request } from '../api/client'
 import { confirmDialog } from '../composables/useConfirm'
 import { toast } from '../composables/useToast'
 import { copyText } from '../utils/clipboard'
 import { fmtScopeRange, parseList, parsePrefixes, scopeLabel, tokenScopeGroups } from '../utils/scope'
-import { currentToken, loadPublicSettings, publicCatalog } from './session'
+import { can, createSessionLoad, currentToken, loadPublicSettings, publicCatalog } from './session'
 
-export const tokensState = reactive({
-  tokens: [],
-  reveal: false,
-  loading: false,
-  expanded: [],
-  grantableScopes: [],
-  availableBuckets: [],
-  bucketsLoaded: false,
-  bucketsLoading: false,
-  bucketError: '',
-  selectedBuckets: [],
-  allBuckets: true,
-  bucketText: '',
-  prefixText: '',
-  user: '',
-  customToken: '',
-  role: 'user',
-  expiresDate: '',
-  expiresHour: '00',
-  expiresMinute: '00',
-  description: '',
-  scopes: [],
-  generating: false,
-  resultToken: '',
-  resultVisible: false,
-  scopeInfo: '',
-  reloadInfo: '',
-  catalogError: '',
-})
+function initialState() {
+  return {
+    tokens: [],
+    reveal: false,
+    loading: false,
+    expanded: [],
+    grantableScopes: [],
+    availableBuckets: [],
+    bucketsLoaded: false,
+    bucketsLoading: false,
+    bucketError: '',
+    selectedBuckets: [],
+    allBuckets: true,
+    bucketText: '',
+    prefixText: '',
+    user: '',
+    customToken: '',
+    role: publicCatalog.value?.default_role || 'user',
+    expiresDate: '',
+    expiresHour: '00',
+    expiresMinute: '00',
+    description: '',
+    scopes: [],
+    generating: false,
+    resultToken: '',
+    resultVisible: false,
+    scopeInfo: '',
+    reloadInfo: '',
+    catalogError: '',
+  }
+}
 
-let registryRequest = null
+export const tokensState = reactive(initialState())
 let registryShowsPlain = false
 
-watch(currentToken, () => {
-  registryRequest = null
+const beginRegistryLoad = createSessionLoad(() => {
   registryShowsPlain = false
-  tokensState.loading = false
-  tokensState.reveal = false
-  tokensState.customToken = ''
-  tokensState.resultToken = ''
-  tokensState.resultVisible = false
-  tokensState.tokens = []
-  tokensState.expanded = []
-  tokensState.grantableScopes = []
-}, { flush: 'sync' })
+  Object.assign(tokensState, initialState())
+  applyRolePreset(tokensState.role)
+})
+
+const beginBucketLoad = createSessionLoad()
+const beginCreation = createSessionLoad()
 
 export function isExpanded(tokenKey) {
   return tokensState.expanded.includes(tokenKey)
@@ -194,7 +192,7 @@ export async function loadTokens() {
     toast('请先填写访问令牌', false)
     return
   }
-  const pending = registryRequest = {}
+  const isCurrent = beginRegistryLoad()
   tokensState.loading = true
   try {
     const reveal = tokensState.reveal
@@ -204,7 +202,7 @@ export async function loadTokens() {
       registryShowsPlain = false
     }
     const body = await request('/api/tokens' + query, { token })
-    if (registryRequest !== pending) return
+    if (!isCurrent()) return
     const mapping = (body && body.data) || {}
     const rows = Object.values(mapping)
     rows.sort((a, b) => Number(!!b.is_env_admin) - Number(!!a.is_env_admin)
@@ -213,9 +211,9 @@ export async function loadTokens() {
     tokensState.tokens = rows
     tokensState.grantableScopes = body?.grantable_scopes || []
   } catch (error) {
-    if (registryRequest === pending) toast(error.message || String(error), false)
+    if (isCurrent()) toast(error.message || String(error), false)
   } finally {
-    if (registryRequest === pending) tokensState.loading = false
+    if (isCurrent()) tokensState.loading = false
   }
 }
 
@@ -234,16 +232,19 @@ export async function saveTokenScopes(recordId, scopes) {
 
 export async function loadTokenBuckets(force = false) {
   if (tokensState.bucketsLoaded && !force) return
+  const isCurrent = beginBucketLoad()
   tokensState.bucketsLoading = true
   tokensState.bucketError = ''
   try {
     const body = await request('/api/buckets', { token: currentToken() })
+    if (!isCurrent()) return
     tokensState.availableBuckets = Array.isArray(body && body.data) ? body.data.slice() : []
     tokensState.bucketsLoaded = true
   } catch (error) {
+    if (!isCurrent()) return
     tokensState.bucketError = 'bucket 列表加载失败：' + (error.message || String(error)) + '；可直接手填 bucket'
   } finally {
-    tokensState.bucketsLoading = false
+    if (isCurrent()) tokensState.bucketsLoading = false
   }
 }
 
@@ -316,6 +317,8 @@ export async function generateToken() {
     if (!ok) return
   }
 
+  if (token !== currentToken()) return
+  const isCurrent = beginCreation()
   tokensState.generating = true
   try {
     const response = await request('/api/tokens', {
@@ -334,7 +337,7 @@ export async function generateToken() {
       },
     })
     const data = (response && response.data) || {}
-    if (token !== currentToken()) return
+    if (!isCurrent()) return
     tokensState.customToken = ''
     tokensState.resultToken = data.token || ''
     tokensState.resultVisible = true
@@ -343,11 +346,11 @@ export async function generateToken() {
       allow_prefixes: data.allow_prefixes || prefixes,
     }) + '　（请把范围一并告知使用者）'
     toast('已生成 token（仅展示本次）')
-    await loadTokens()
+    if (can('token:read')) await loadTokens()
   } catch (error) {
-    toast(error.message || String(error), false)
+    if (isCurrent()) toast(error.message || String(error), false)
   } finally {
-    tokensState.generating = false
+    if (isCurrent()) tokensState.generating = false
   }
 }
 
@@ -365,6 +368,7 @@ export async function reloadConfig() {
   }
   try {
     const body = await request('/api/config/reload', { method: 'POST', token })
+    if (token !== currentToken()) return
     const data = (body && body.data) || {}
     const parts = []
     if (data.changed && data.changed.length) parts.push('已生效：' + data.changed.join('、'))
@@ -373,6 +377,7 @@ export async function reloadConfig() {
     tokensState.reloadInfo = '配置重载：' + (parts.length ? parts.join('；') : '无变化')
     toast('配置已重新加载')
   } catch (error) {
+    if (token !== currentToken()) return
     tokensState.reloadInfo = '配置重载失败：' + (error.message || String(error))
     toast('重载失败：' + (error.message || String(error)), false)
   }

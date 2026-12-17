@@ -7,12 +7,18 @@ import { request } from '../api/client'
 import { confirmDialog } from '../composables/useConfirm'
 import { toast } from '../composables/useToast'
 import { fmtDuration } from '../utils/format'
-import { currentToken } from './session'
+import { createSessionLoad, currentToken } from './session'
 
 export const linksState = reactive({
   items: [],
   loading: false,
   loaded: false,
+})
+
+const beginLoad = createSessionLoad(() => {
+  linksState.items = []
+  linksState.loaded = false
+  linksState.loading = false
 })
 
 export function linkModeText(link) {
@@ -75,17 +81,19 @@ export async function loadLinks() {
     toast('请输入令牌', false)
     return
   }
+  const isCurrent = beginLoad()
   linksState.loading = true
   try {
     const body = await request('/api/objects/signed-links', { token })
+    if (!isCurrent()) return
     const rows = Array.isArray(body && body.data) ? body.data.slice() : []
     rows.sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')))
     linksState.items = rows
     linksState.loaded = true
   } catch (error) {
-    toast(error.message || String(error), false)
+    if (isCurrent()) toast(error.message || String(error), false)
   } finally {
-    linksState.loading = false
+    if (isCurrent()) linksState.loading = false
   }
 }
 

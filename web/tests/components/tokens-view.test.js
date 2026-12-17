@@ -6,7 +6,7 @@ import { nextTick } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
 
 import TokensView from '../../src/views/TokensView.vue'
-import { publicCatalog, setToken } from '../../src/stores/session'
+import { publicCatalog, identity, setToken } from '../../src/stores/session'
 import { tokensState } from '../../src/stores/tokens'
 
 const CATALOG = {
@@ -26,6 +26,7 @@ const CATALOG = {
 beforeEach(() => {
   publicCatalog.value = CATALOG
   setToken('admin')
+  identity.value = { valid: true, is_admin: true }
   Object.assign(tokensState, {
     tokens: [],
     reveal: false,

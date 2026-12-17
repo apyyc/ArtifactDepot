@@ -7,18 +7,18 @@
       <h3 class="card-title">Token 注册表</h3>
       <div class="row tk-registry-toolbar">
         <label for="admToken">访问令牌</label>
-        <TokenField id="admToken" type="password" placeholder="输入有 Token 管理权限的令牌" />
-        <button type="button" :disabled="tokensState.loading" @click="loadTokens">
+        <TokenField id="admToken" :allowed="allowed" type="password" placeholder="输入有 Token 管理权限的令牌" />
+        <button v-if="can('token:read')" type="button" :disabled="tokensState.loading" @click="loadTokens">
           {{ tokensState.loading ? '查询中…' : '查询' }}
         </button>
-        <button class="ghost" type="button" @click="reloadConfig">重新加载配置</button>
-        <label style="margin-left:8px;">
+        <button v-if="allowed && can('config:write')" class="ghost" type="button" @click="reloadConfig">重新加载配置</button>
+        <label v-if="identity?.is_admin" style="margin-left:8px;">
           <input v-model="tokensState.reveal" type="checkbox" @change="loadTokens" /> 显示明文
         </label>
-        <span class="muted" id="cfgReloadInfo">{{ tokensState.reloadInfo }}</span>
+        <span v-if="allowed && can('config:write')" class="muted" id="cfgReloadInfo">{{ tokensState.reloadInfo }}</span>
       </div>
 
-      <div class="tk-registry-table" role="region" aria-label="Token 注册表" tabindex="0">
+      <div v-if="can('token:read')" class="tk-registry-table" role="region" aria-label="Token 注册表" tabindex="0">
         <table>
           <thead>
             <tr>
@@ -58,7 +58,7 @@
                     <button v-if="record.record_id" class="ghost" type="button" @click="openScopeEditor(record)">
                       编辑权限
                     </button>
-                    <button class="danger" type="button" @click="removeToken(record)">移除</button>
+                    <button v-if="can('token:delete')" class="danger" type="button" @click="removeToken(record)">移除</button>
                   </div>
                 </td>
               </tr>
@@ -93,7 +93,7 @@
           </tbody>
         </table>
       </div>
-      <p class="muted tk-registry-help">点击权限点数查看明细。只有环境配置的管理员可以查看令牌明文。</p>
+      <p v-if="can('token:read')" class="muted tk-registry-help">点击权限点数查看明细。只有环境配置的管理员可以查看令牌明文。</p>
     </div>
 
     <dialog ref="scopeDialog" class="modal tk-scope-dialog" aria-labelledby="tkScopeTitle" @close="editingRecord = null">
@@ -128,7 +128,7 @@
       </form>
     </dialog>
 
-    <div class="card">
+    <div v-if="can('token:write')" class="card">
       <h3 class="card-title">创建 Token（逐接口勾选）</h3>
       <div class="row">
         <label>用户名:</label>
@@ -179,11 +179,11 @@
           style="width:340px;"
           @input="onBucketTextInput"
         />
-        <button class="ghost" type="button" @click="loadTokenBuckets(true)">刷新现有 bucket</button>
-        <span class="muted">勾选下方现有 bucket，或手填；两者合并去重</span>
+        <button v-if="can('bucket:list')" class="ghost" type="button" @click="loadTokenBuckets(true)">刷新现有 bucket</button>
+        <span v-if="can('bucket:list')" class="muted">勾选下方现有 bucket，或手填；两者合并去重</span>
       </div>
 
-      <div class="row" id="tkBucketCheckRow">
+      <div v-if="can('bucket:list')" class="row" id="tkBucketCheckRow">
         <label>选择现有 bucket:</label>
         <span id="tkBucketChecks" class="muted">
           <template v-if="tokensState.bucketsLoading">（加载中…）</template>
@@ -297,7 +297,8 @@ import { computed, nextTick, ref, watch } from 'vue'
 
 import TokenField from '../components/TokenField.vue'
 import { activeTab } from '../stores/ui'
-import { currentToken, publicCatalog, settings } from '../stores/session'
+import { useTabAccess } from '../composables/useTabAccess'
+import { can, currentToken, identity, publicCatalog, settings } from '../stores/session'
 import {
   applyRolePreset,
   catalogGroups,
@@ -410,14 +411,13 @@ watch(() => publicCatalog.value, (catalog) => {
   }
 }, { immediate: true })
 
-watch(activeTab, (tab) => {
-  if (tab !== 'tokens') {
-    closeScopeEditor()
-    return
-  }
+watch(activeTab, closeScopeEditor)
+
+const allowed = useTabAccess('tokens', ['token:read', 'token:write'], () => {
   loadCatalogIfNeeded()
-  loadTokenBuckets(true)
-}, { immediate: true })
+  if (can('token:read')) loadTokens()
+  if (can('token:write') && can('bucket:list')) loadTokenBuckets(true)
+})
 </script>
 
 <style scoped>

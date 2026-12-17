@@ -5,7 +5,7 @@ import { computed, reactive, watch } from 'vue'
 
 import { request } from '../api/client'
 import { toast } from '../composables/useToast'
-import { currentToken, settings } from './session'
+import { can, currentToken, identity, refreshIdentity, settings } from './session'
 
 export const browseState = reactive({
   bucket: '',
@@ -20,7 +20,6 @@ export const browseState = reactive({
   bucketStatus: 'idle',
   bucketError: '',
   prefixes: {},
-  scopes: [],
 })
 
 let bucketsRequest = null
@@ -47,16 +46,13 @@ export async function loadBuckets() {
   browseState.bucketError = ''
   clearBuckets()
   try {
-    const options = { token, timeoutMs: 10000 }
-    const [body, auth] = await Promise.all([
-      request('/api/buckets', options),
-      request('/api/auth/check', options),
-    ])
+    const actor = identity.value || await refreshIdentity()
     if (bucketsRequest !== pending) return false
-    if (!auth?.data?.valid) throw new Error('令牌无效或已失效，请检查后重试。')
+    if (!actor) throw new Error('令牌无效或已失效，请检查后重试。')
+    const body = await request('/api/buckets', { token, timeoutMs: 10000 })
+    if (bucketsRequest !== pending) return false
     browseState.buckets = Array.isArray(body && body.data) ? body.data : []
-    browseState.scopes = auth.data.scopes || []
-    browseState.prefixes = auth.data.allow_prefixes || {}
+    browseState.prefixes = actor.allow_prefixes || {}
     browseState.bucketStatus = 'ready'
     return true
   } catch (error) {
@@ -72,6 +68,7 @@ export async function loadBuckets() {
 export async function loadPage() {
   const token = currentToken()
   if (!token || !browseState.bucket || browseState.loading) return
+  if (identity.value && !can('object:list')) return
   const pending = pageRequest = {}
   browseState.loading = true
   const query = new URLSearchParams({
@@ -97,7 +94,6 @@ export async function loadPage() {
 
 function clearBuckets() {
   browseState.buckets = []
-  browseState.scopes = []
   browseState.prefixes = {}
   browseState.bucket = ''
   browseState.prefix = ''

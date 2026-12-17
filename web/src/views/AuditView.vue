@@ -6,8 +6,10 @@
     <div class="card">
       <h3 class="card-title">审计日志（谁在何时做了什么）</h3>
       <div class="row">
-        <label>管理员令牌:</label>
-        <TokenField id="audToken" placeholder="共享管理员令牌" style="width:200px;" />
+        <label for="audToken">访问令牌:</label>
+        <TokenField :allowed="allowed" id="audToken" placeholder="需要 audit:read 权限" style="width:200px;" />
+      </div>
+      <div v-if="allowed" class="row">
         <input v-model="auditState.bucket" id="audBucket" placeholder="bucket（可空）" style="width:140px;" />
         <input v-model="auditState.key" id="audKey" placeholder="key（可空）" style="width:180px;" />
         <input v-model="auditState.actor" id="audActor" placeholder="操作者（可空）" style="width:120px;" />
@@ -17,7 +19,7 @@
         </button>
       </div>
 
-      <table>
+      <table v-if="allowed">
         <thead>
           <tr>
             <th>时间</th>
@@ -47,17 +49,20 @@
         </tbody>
       </table>
 
-      <div class="muted" style="margin-top:4px;">动作为 upload / download / delete / presign。</div>
+      <div v-if="allowed" class="muted" style="margin-top:4px;">动作为 upload / download / delete / presign。</div>
     </div>
   </div>
 </template>
 
 <script setup>
+import { useTabAccess } from '../composables/useTabAccess'
 import TokenField from '../components/TokenField.vue'
 import { auditState, runAudit } from '../stores/audit'
 import { fmtSize, fmtTime } from '../utils/format'
 
 defineOptions({ name: 'AuditView' })
+
+const allowed = useTabAccess('audit', ['audit:read'], runAudit)
 </script>
 
 <style scoped>

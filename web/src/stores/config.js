@@ -5,7 +5,7 @@ import { computed, reactive } from 'vue'
 
 import { request } from '../api/client'
 import { toast } from '../composables/useToast'
-import { currentToken, loadPublicSettings, setToken } from './session'
+import { createSessionLoad, currentToken, loadPublicSettings, setToken } from './session'
 
 const DEFAULT_INFO = '填写令牌后自动加载配置（也可点「加载配置」）；需要管理员令牌或具备 config:write 权限的 token。'
 
@@ -121,6 +121,12 @@ function clearConfig() {
   configState.formValues = {}
 }
 
+const beginLoad = createSessionLoad(() => {
+  clearConfig()
+  configState.info = DEFAULT_INFO
+  configState.loading = false
+})
+
 export async function loadConfig(force = false) {
   const token = currentToken()
   if (!token) {
@@ -129,10 +135,12 @@ export async function loadConfig(force = false) {
     if (force) toast('请先填写管理员令牌', false)
     return
   }
+  const isCurrent = beginLoad()
   configState.loading = true
   configState.info = '正在加载配置…'
   try {
     const body = await request('/api/config', { token })
+    if (!isCurrent()) return
     const snapshot = (body && body.data) || {}
     applySnapshot(snapshot)
     const schema = Array.isArray(snapshot.schema) ? snapshot.schema : []
@@ -146,11 +154,12 @@ export async function loadConfig(force = false) {
     }
     configState.info = info
   } catch (error) {
+    if (!isCurrent()) return
     clearConfig()
     configState.info = '加载失败：' + (error.message || String(error))
     if (force) toast('加载配置失败：' + (error.message || String(error)), false)
   } finally {
-    configState.loading = false
+    if (isCurrent()) configState.loading = false
   }
 }
 
@@ -193,16 +202,17 @@ export async function saveConfig() {
       body: { values },
     })
     const data = (body && body.data) || {}
+    if (token !== currentToken()) return
     const newSecret = values[CONFIG_SECRET_KEY]
-    if (newSecret) setToken(newSecret)
-
-    await loadConfig(false)
+    if (newSecret && newSecret !== token) setToken(newSecret)
+    else await loadConfig(false)
     try {
       await loadPublicSettings()
     } catch {
       // 配置已保存；下发参数刷新失败不阻塞提示
     }
 
+    if (currentToken() !== (newSecret || token)) return
     const parts = ['已保存并热加载']
     if (Array.isArray(data.changed) && data.changed.length) parts.push('已生效 ' + data.changed.length + ' 项')
     if (Array.isArray(data.needs_restart) && data.needs_restart.length) {
@@ -218,6 +228,7 @@ export async function saveConfig() {
     configState.info = parts.join('；')
     toast('配置已保存并热加载')
   } catch (error) {
+    if (token !== currentToken()) return
     configState.info = '保存失败：' + (error.message || String(error))
     toast('保存配置失败：' + (error.message || String(error)), false)
   } finally {
@@ -234,12 +245,14 @@ export async function reloadConfigFile() {
   try {
     const body = await request('/api/config/reload', { method: 'POST', token })
     const data = (body && body.data) || {}
+    if (token !== currentToken()) return
     await loadConfig(false)
     try {
       await loadPublicSettings()
     } catch {
       // 忽略
     }
+    if (token !== currentToken()) return
     const parts = ['已从磁盘重载']
     if (Array.isArray(data.changed) && data.changed.length) parts.push('已生效：' + data.changed.join('、'))
     if (Array.isArray(data.needs_restart) && data.needs_restart.length) {
@@ -251,6 +264,7 @@ export async function reloadConfigFile() {
     configState.info = parts.join('；')
     toast('配置已重新加载')
   } catch (error) {
+    if (token !== currentToken()) return
     configState.info = '重载失败：' + (error.message || String(error))
     toast('重载失败：' + (error.message || String(error)), false)
   }

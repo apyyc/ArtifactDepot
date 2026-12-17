@@ -7,16 +7,17 @@
     <div class="row">
       <label>令牌:</label>
       <TokenField
+        :allowed="allowed"
         id="lkToken"
         placeholder="你的 api_token 或管理员令牌（可看全部链接；完整链接仅管理员/创建者可见）"
         style="width:380px;"
       />
-      <button type="button" :disabled="linksState.loading" @click="loadLinks">
+      <button v-if="allowed" type="button" :disabled="linksState.loading" @click="loadLinks">
         {{ linksState.loading ? '查询中…' : '查询' }}
       </button>
     </div>
 
-    <table id="lkTbl">
+    <table v-if="allowed" id="lkTbl">
       <thead>
         <tr>
           <th>创建者</th>
@@ -52,7 +53,7 @@
           </td>
           <td>
             <a
-              v-if="linkCanRevoke(link)"
+              v-if="can('link:revoke') && linkCanRevoke(link)"
               href="#"
               style="color:#f56c6c;"
               @click.prevent="revoke(link)"
@@ -63,7 +64,7 @@
       </tbody>
     </table>
 
-    <div class="muted" style="margin-top:4px;">
+    <div v-if="allowed" class="muted" style="margin-top:4px;">
       管理员可作废全部；普通用户只能作废自己创建的链接。作废后该链接立即失效。
     </div>
     </div>
@@ -71,6 +72,8 @@
 </template>
 
 <script setup>
+import { useTabAccess } from '../composables/useTabAccess'
+import { can } from '../stores/session'
 import { toast } from '../composables/useToast'
 import {
   linkCanRevoke,
@@ -89,6 +92,8 @@ import { fmtTime } from '../utils/format'
 import TokenField from '../components/TokenField.vue'
 
 defineOptions({ name: 'LinksView' })
+
+const allowed = useTabAccess('links', ['link:list'], loadLinks)
 
 function packageLabel(link) {
   if (link.kind !== 'dir') return ''

@@ -5,7 +5,7 @@ import { reactive } from 'vue'
 
 import { request } from '../api/client'
 import { toast } from '../composables/useToast'
-import { currentToken, settings } from './session'
+import { createSessionLoad, currentToken, settings } from './session'
 
 export const auditState = reactive({
   bucket: '',
@@ -15,6 +15,13 @@ export const auditState = reactive({
   rows: [],
   loading: false,
   loaded: false,
+})
+
+const beginLoad = createSessionLoad(() => {
+  auditState.rows = []
+  auditState.loaded = false
+  auditState.loading = false
+  Object.assign(auditState, { bucket: '', key: '', actor: '', since: '' })
 })
 
 export async function runAudit() {
@@ -36,15 +43,17 @@ export async function runAudit() {
   })
   query.set('limit', String(settings.ui.audit_page_size || 500))
 
+  const isCurrent = beginLoad()
   auditState.loading = true
   try {
     const body = await request('/api/audit?' + query.toString(), { token })
+    if (!isCurrent()) return
     const rows = Array.isArray(body && body.data) ? body.data.slice().reverse() : []
     auditState.rows = rows
     auditState.loaded = true
   } catch (error) {
-    toast(error.message || String(error), false)
+    if (isCurrent()) toast(error.message || String(error), false)
   } finally {
-    auditState.loading = false
+    if (isCurrent()) auditState.loading = false
   }
 }

@@ -6,7 +6,7 @@ import { mount } from '@vue/test-utils'
 
 import ConfigView from '../../src/views/ConfigView.vue'
 import { configState } from '../../src/stores/config'
-import { setToken } from '../../src/stores/session'
+import { identity, setToken } from '../../src/stores/session'
 import { activeTab } from '../../src/stores/ui'
 
 const SNAPSHOT = {
@@ -32,6 +32,7 @@ const SNAPSHOT = {
 beforeEach(() => {
   activeTab.value = 'browse'
   setToken('admin')
+  identity.value = { valid: true, is_admin: true }
   configState.snapshot = SNAPSHOT
   configState.path = '/tmp/cfg.json'
   configState.info = '已加载 5 项配置'

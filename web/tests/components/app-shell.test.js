@@ -47,7 +47,92 @@ describe('App shell', () => {
     expect(buttons[2].classes()).toContain('active')
     expect(wrapper.find('#sec-browse').element.style.display).toBe('none')
     expect(wrapper.find('#sec-tokens').element.style.display).not.toBe('none')
-    expect(wrapper.text()).toContain('Token 注册表')
+    expect(wrapper.find('#admToken').exists()).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('keeps all five tabs closed until the current token passes validation', async () => {
+    vi.useFakeTimers()
+    let finishOldCheck
+    fetch.mockImplementation(async (url, options) => {
+      if (url !== '/api/auth/check') return okResponse({})
+      if (options.headers.Authorization === 'Bearer old') {
+        return new Promise(resolve => { finishOldCheck = resolve })
+      }
+      return okResponse({ valid: false, scopes: ['admin:*'] })
+    })
+    const wrapper = mount(App)
+    const content = '#bucketList, #dropZoneCard, #lkTbl, #tokensBody, #tkRole, #auditBody, #cfgForm'
+    expect(wrapper.find(content).exists()).toBe(false)
+    await wrapper.get('#upToken').setValue('old')
+    await vi.advanceTimersByTimeAsync(400)
+    await wrapper.get('#upToken').setValue('invalid')
+    await vi.advanceTimersByTimeAsync(400)
+    finishOldCheck(okResponse({ valid: true, is_admin: true }))
+    await flushPromises()
+    expect(wrapper.find(content).exists()).toBe(false)
+    expect(wrapper.text()).toContain('令牌无效')
+    expect(fetch.mock.calls.every(([url]) => url.startsWith('/api/auth/'))).toBe(true)
+    wrapper.unmount()
+  })
+
+  it.each([
+    ['links', 'link:list', '#lkTbl', '/api/objects/signed-links'],
+    ['audit', 'audit:read', '#auditBody', '/api/audit?'],
+    ['config', 'config:write', '#cfgForm', '/api/config'],
+    ['tokens', 'token:read', '#tokensBody', '/api/tokens'],
+    ['tokens', 'token:write', '#tkRole', null],
+  ])('opens %s automatically with %s only', async (tab, scope, selector, endpoint) => {
+    vi.useFakeTimers()
+    fetch.mockImplementation(async url => url === '/api/auth/check'
+      ? okResponse({ valid: true, scopes: [scope] })
+      : okResponse({}))
+    const wrapper = mount(App)
+    await wrapper.get('[data-t="' + tab + '"]').trigger('click')
+    await wrapper.get('#sec-' + tab + ' .token-input').setValue('scoped')
+    expect(wrapper.find(selector).exists()).toBe(false)
+    await vi.advanceTimersByTimeAsync(400)
+    expect(wrapper.find(selector).exists()).toBe(true)
+    const calls = fetch.mock.calls.map(([url]) => url).filter(url => !url.startsWith('/api/auth/'))
+    if (endpoint) expect(calls).toEqual([expect.stringContaining(endpoint)])
+    else expect(calls).toEqual([])
+    if (tab === 'tokens') {
+      expect(wrapper.find('#tkRole').exists()).toBe(scope === 'token:write')
+      expect(wrapper.find('#tokensBody').exists()).toBe(scope === 'token:read')
+    }
+    setToken('')
+    await flushPromises()
+    expect(wrapper.find(selector).exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('discards late results from a previous token and blocks unauthorized tabs', async () => {
+    vi.useFakeTimers()
+    let finishLinks
+    fetch.mockImplementation(async (url, options) => {
+      if (url === '/api/auth/check') return okResponse({ valid: true, scopes: ['link:list'] })
+      if (url !== '/api/objects/signed-links') return okResponse({})
+      if (options.headers.Authorization === 'Bearer first') {
+        return new Promise(resolve => { finishLinks = resolve })
+      }
+      return okResponse([{ id: '2', bucket: 'new', key: 'current' }])
+    })
+    const wrapper = mount(App)
+    await wrapper.get('[data-t="links"]').trigger('click')
+    await wrapper.get('#lkToken').setValue('first')
+    await vi.advanceTimersByTimeAsync(400)
+    await wrapper.get('#lkToken').setValue('second')
+    expect(wrapper.find('#lkTbl').exists()).toBe(false)
+    await vi.advanceTimersByTimeAsync(400)
+    finishLinks(okResponse([{ id: '1', bucket: 'old', key: 'previous' }]))
+    await flushPromises()
+    expect(wrapper.get('#lkTbl').text()).toContain('new/current')
+    expect(wrapper.text()).not.toContain('old/previous')
+    await wrapper.get('[data-t="audit"]').trigger('click')
+    await vi.advanceTimersByTimeAsync(400)
+    expect(wrapper.get('#sec-audit').text()).toContain('没有此页访问权限')
+    expect(fetch.mock.calls.some(([url]) => url.startsWith('/api/audit'))).toBe(false)
+    wrapper.unmount()
   })
 
   it('clears a URL token immediately after reading it', async () => {
@@ -64,7 +149,7 @@ describe('App shell', () => {
     vi.useFakeTimers()
     fetch.mockImplementation(async (url) => {
       if (url === '/api/buckets') return okResponse(['demo'])
-      if (url === '/api/auth/check') return okResponse({ valid: true })
+      if (url === '/api/auth/check') return okResponse({ valid: true, scopes: ['bucket:list'] })
       return okResponse({})
     })
     const wrapper = mount(App)
@@ -88,7 +173,7 @@ describe('App shell', () => {
 
     await input.setValue('')
     expect(input.attributes('type')).toBe('password')
-    expect(wrapper.get('#bucketList').element.disabled).toBe(true)
+    expect(wrapper.find('#bucketList').exists()).toBe(false)
     wrapper.unmount()
   })
 })

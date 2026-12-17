@@ -21,11 +21,11 @@
   <ConfirmDialog />
   <PackageProgressDialog />
   <PresignDialog />
-  <DropOverlay />
+  <DropOverlay v-if="canUpload" />
 </template>
 
 <script setup>
-import { onMounted } from 'vue'
+import { onMounted, watch } from 'vue'
 
 import ConfirmDialog from './components/ConfirmDialog.vue'
 import DropOverlay from './components/DropOverlay.vue'
@@ -35,7 +35,7 @@ import TabBar from './components/TabBar.vue'
 import ToastHost from './components/ToastHost.vue'
 import { toast } from './composables/useToast'
 import { initialBucket, activeTab } from './stores/ui'
-import { loadPublicSettings, refreshIdentity, setToken } from './stores/session'
+import { canUpload, currentToken, identity, loadPublicSettings, refreshIdentity, setToken } from './stores/session'
 import AuditView from './views/AuditView.vue'
 import BrowseView from './views/BrowseView.vue'
 import ConfigView from './views/ConfigView.vue'
@@ -44,11 +44,28 @@ import TokensView from './views/TokensView.vue'
 
 defineOptions({ name: 'App' })
 
+watch(activeTab, () => {
+  if (identity.value) refreshIdentity()
+}, { flush: 'sync' })
+
+let identifyUrlToken = false
+watch(currentToken, (token, _, onCleanup) => {
+  const notify = identifyUrlToken
+  identifyUrlToken = false
+  if (!token) return
+  const timer = setTimeout(async () => {
+    const actor = await refreshIdentity()
+    if (notify && actor?.actor) toast('已识别身份：' + actor.actor)
+  }, 350)
+  onCleanup(() => clearTimeout(timer))
+}, { immediate: true, flush: 'sync' })
+
 onMounted(() => {
   const params = new URLSearchParams(window.location.search)
   const urlToken = params.get('token')
   const urlBucket = params.get('bucket')
 
+  identifyUrlToken = !!urlToken
   if (urlToken) setToken(urlToken)
   if (urlBucket) initialBucket.value = urlBucket
 
@@ -56,11 +73,6 @@ onMounted(() => {
   const cleanQuery = urlBucket ? '?bucket=' + encodeURIComponent(urlBucket) : ''
   history.replaceState({}, '', window.location.pathname + cleanQuery)
 
-  if (urlToken) {
-    refreshIdentity().then((id) => {
-      if (id && id.actor) toast('已识别身份：' + id.actor)
-    })
-  }
   loadPublicSettings().catch(() => {
     // 接口暂不可用时保留组件内默认值
   })

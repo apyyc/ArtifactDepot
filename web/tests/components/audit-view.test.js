@@ -6,7 +6,7 @@ import { mount } from '@vue/test-utils'
 
 import AuditView from '../../src/views/AuditView.vue'
 import { auditState } from '../../src/stores/audit'
-import { setToken } from '../../src/stores/session'
+import { identity, setToken } from '../../src/stores/session'
 
 beforeEach(() => {
   Object.assign(auditState, {
@@ -19,6 +19,7 @@ beforeEach(() => {
     loaded: false,
   })
   setToken('admin')
+  identity.value = { valid: true, is_admin: true }
 })
 
 describe('AuditView', () => {

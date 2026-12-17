@@ -6,13 +6,14 @@ import { mount } from '@vue/test-utils'
 
 import LinksView from '../../src/views/LinksView.vue'
 import { linksState } from '../../src/stores/links'
-import { setToken } from '../../src/stores/session'
+import { identity, setToken } from '../../src/stores/session'
 
 beforeEach(() => {
   linksState.items = []
   linksState.loaded = false
   linksState.loading = false
   setToken('admin')
+  identity.value = { valid: true, is_admin: true }
 })
 
 afterEach(() => {

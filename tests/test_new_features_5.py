@@ -181,11 +181,10 @@ def test_config_write_scope_controls_config_endpoints(ctx):
 
 
 def test_frontend_autoload_markers(frontend_source):
-    # 配置页令牌输入触发防抖自动加载（切换标签页的既有调用仍在）
-    assert "autoLoadTimer" in frontend_source
-    assert "watch(token" in frontend_source
-    assert "loadConfig(false)" in frontend_source
-    assert "400" in frontend_source
+    # 共享令牌校验负责防抖，配置页通过权限检查后自动加载。
+    assert "watch(currentToken" in frontend_source
+    assert "await refreshIdentity()" in frontend_source
+    assert "useTabAccess('config', ['config:write'], loadConfig)" in frontend_source
     # 提示文案与权限说明
     assert "自动加载" in frontend_source
     assert "config:write" in frontend_source
