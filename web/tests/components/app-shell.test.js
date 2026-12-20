@@ -35,7 +35,7 @@ describe('App shell', () => {
 
     const buttons = wrapper.findAll('.tabs button')
     expect(buttons.map((button) => button.text())).toEqual([
-      '浏览', '签名链接', 'Token 管理', '审计', '配置',
+      '浏览', '签名链接', 'Token 管理', '审计', '配置', '关于',
     ])
     expect(buttons[0].classes()).toContain('active')
     expect(wrapper.find('#sec-browse').element.style.display).not.toBe('none')
@@ -51,7 +51,25 @@ describe('App shell', () => {
     wrapper.unmount()
   })
 
-  it('keeps all five tabs closed until the current token passes validation', async () => {
+  it('shows project information without a token and keeps external links private', async () => {
+    const wrapper = mount(App)
+    await flushPromises()
+    const about = wrapper.get('#sec-about')
+    expect(about.element.style.display).toBe('none')
+    await wrapper.get('[data-t="about"]').trigger('click')
+    expect(about.element.style.display).not.toBe('none')
+    expect(about.text()).toContain('应用场景')
+    expect(about.text()).toContain('Apache License 2.0')
+    expect(about.get('a').attributes('href')).toBe('https://github.com/apyyc/ArtifactDepot')
+    for (const link of about.findAll('a[target="_blank"]')) {
+      expect(link.attributes('rel')).toBe('noopener noreferrer')
+    }
+    await wrapper.get('[data-t="browse"]').trigger('click')
+    expect(about.element.style.display).toBe('none')
+    wrapper.unmount()
+  })
+
+  it('keeps all five protected tabs closed until the current token passes validation', async () => {
     vi.useFakeTimers()
     let finishOldCheck
     fetch.mockImplementation(async (url, options) => {
@@ -72,6 +90,9 @@ describe('App shell', () => {
     await flushPromises()
     expect(wrapper.find(content).exists()).toBe(false)
     expect(wrapper.text()).toContain('令牌无效')
+    await wrapper.get('[data-t="about"]').trigger('click')
+    expect(wrapper.get('#sec-about').element.style.display).not.toBe('none')
+    expect(wrapper.find(content).exists()).toBe(false)
     expect(fetch.mock.calls.every(([url]) => url.startsWith('/api/auth/'))).toBe(true)
     wrapper.unmount()
   })

@@ -15,6 +15,7 @@
     <TokensView v-show="activeTab === 'tokens'" />
     <AuditView v-show="activeTab === 'audit'" />
     <ConfigView v-show="activeTab === 'config'" />
+    <AboutView v-show="activeTab === 'about'" />
   </main>
 
   <ToastHost />
@@ -36,6 +37,7 @@ import ToastHost from './components/ToastHost.vue'
 import { toast } from './composables/useToast'
 import { initialBucket, activeTab } from './stores/ui'
 import { canUpload, currentToken, identity, loadPublicSettings, refreshIdentity, setToken } from './stores/session'
+import AboutView from './views/AboutView.vue'
 import AuditView from './views/AuditView.vue'
 import BrowseView from './views/BrowseView.vue'
 import ConfigView from './views/ConfigView.vue'

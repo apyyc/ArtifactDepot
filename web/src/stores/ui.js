@@ -9,6 +9,7 @@ export const TABS = [
   { key: 'tokens', label: 'Token 管理' },
   { key: 'audit', label: '审计' },
   { key: 'config', label: '配置' },
+  { key: 'about', label: '关于' },
 ]
 
 export const activeTab = ref('browse')
