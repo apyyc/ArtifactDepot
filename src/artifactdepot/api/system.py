@@ -59,9 +59,10 @@ def _public_catalog():
 
 
 @router.get("/api/auth/permissions", responses=responses(schema.Result[schema.Permissions]))
-async def permissions_catalog():
+async def permissions_catalog(request: Request):
     """公开：返回全部接口与权限点目录、角色预设（供“逐接口勾选 + 生成 token”前端渲染）"""
     return {"code": 0, "message": "success", "data": {
+        "version": request.app.version,
         "permissions": PERMISSION_CATALOG,
         "public": PUBLIC_CATALOG,
         "roles": [{"key": k, "label": v["label"], "scopes": v["scopes"]}

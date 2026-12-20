@@ -6,6 +6,7 @@
     <section class="card intro">
       <div class="row">
         <h2>ArtifactDepot</h2>
+        <span v-if="publicCatalog?.version">运行版本 {{ publicCatalog.version }}</span>
         <span class="badge">Apache-2.0</span>
       </div>
       <h3>轻量级、自托管的文件存储与数据中转服务</h3>
@@ -58,6 +59,8 @@
 </template>
 
 <script setup>
+import { publicCatalog } from '../stores/session'
+
 const repo = 'https://github.com/apyyc/ArtifactDepot'
 const links = [
   ['GitHub 项目主页', ''],

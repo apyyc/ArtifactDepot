@@ -51,6 +51,7 @@ def _new_token(c, **body):
 
 def test_permission_catalog_is_public(client):
     d = client.get("/api/auth/permissions").json()["data"]
+    assert d["version"] == client.app.version == (ROOT / "VERSION").read_text().strip()
     assert len(d["permissions"]) == 24
     assert {p["key"] for p in d["permissions"]} >= {
         "object:upload", "object:download", "object:delete", "link:create",

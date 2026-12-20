@@ -58,6 +58,7 @@ describe('App shell', () => {
     expect(about.element.style.display).toBe('none')
     await wrapper.get('[data-t="about"]').trigger('click')
     expect(about.element.style.display).not.toBe('none')
+    expect(about.text()).not.toContain('运行版本')
     expect(about.text()).toContain('应用场景')
     expect(about.text()).toContain('Apache License 2.0')
     expect(about.get('a').attributes('href')).toBe('https://github.com/apyyc/ArtifactDepot')
@@ -66,6 +67,16 @@ describe('App shell', () => {
     }
     await wrapper.get('[data-t="browse"]').trigger('click')
     expect(about.element.style.display).toBe('none')
+    wrapper.unmount()
+  })
+
+  it('shows the running server version from public settings', async () => {
+    fetch.mockResolvedValueOnce(okResponse({ version: '1.2.3' }))
+    const wrapper = mount(App)
+    await flushPromises()
+    await wrapper.get('[data-t="about"]').trigger('click')
+    expect(wrapper.get('#sec-about').text()).toContain('运行版本 1.2.3')
+    expect(fetch).toHaveBeenCalledTimes(1)
     wrapper.unmount()
   })
 

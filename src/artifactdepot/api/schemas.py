@@ -213,6 +213,7 @@ class TokenSettings(TypedDict):
 
 
 class Permissions(TypedDict):
+    version: str
     permissions: list[Permission]
     public: list[Permission]
     roles: list[Role]
