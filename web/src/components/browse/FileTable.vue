@@ -16,8 +16,8 @@
           />
         </th>
         <th class="file-name-cell">名称</th>
-        <th>大小</th>
-        <th>时间</th>
+        <th class="entry-size">大小</th>
+        <th class="entry-time">修改时间</th>
         <th class="entry-extra">来源</th>
         <th class="entry-extra">上传者</th>
         <th v-if="hasActions" class="file-action-cell">操作</th>
@@ -35,24 +35,31 @@
           />
         </td>
         <td class="entry-name">
-          <a v-if="item.is_dir" class="dir" href="#" @click.prevent="$emit('enter', item.key)">{{ item.name }}/</a>
-          <template v-else>{{ item.name }}</template>
+          <div class="name-line" :title="item.name">
+            <EntryIcon :item="item" />
+            <a v-if="item.is_dir" class="dir" href="#" @click.prevent="$emit('enter', item.key)">{{ item.name }}/</a>
+            <details v-else>
+              <summary :aria-label="item.name + '，展开或收起详情'">
+                <span>{{ item.name.slice(0, item.name.length - extension(item.name).length) }}</span>{{ extension(item.name) }}
+              </summary>
+              <div>{{ item.name }}</div>
+              <div>来源：{{ item.source_url || '—' }}</div>
+              <div>上传者：{{ item.uploader || '—' }}</div>
+            </details>
+          </div>
         </td>
         <td class="entry-size">{{ fmtSize(item.size) }}</td>
         <td class="muted entry-time">{{ fmtTime(item.mtime) }}</td>
-        <template v-if="item.is_dir">
-          <td class="entry-extra">-</td>
-          <td class="entry-extra">-</td>
-        </template>
-        <template v-else>
-          <td class="muted entry-extra" :title="item.source_url || ''">{{ (item.source_url || '').slice(0, 28) }}</td>
-          <td class="muted entry-extra">{{ item.uploader || '-' }}</td>
-        </template>
+        <td class="muted entry-extra" :title="item.source_url || ''">{{ item.source_url || '—' }}</td>
+        <td class="muted entry-extra" :title="item.uploader || ''">{{ item.uploader || '—' }}</td>
         <td v-if="hasActions" class="file-action-cell">
           <div class="file-actions">
             <button v-if="canDownload" type="button" @click="$emit('download', item.key, !!item.is_dir)">下载</button>
-            <button v-if="canSign" type="button" @click="$emit('presign', item.key, item.is_dir ? 'dir' : 'file')">签名链接</button>
-            <button v-if="canDelete" type="button" class="file-action-danger" :disabled="selectionDisabled" @click="$emit('delete', item.key, item.is_dir ? 'dir' : 'file')">删除</button>
+            <ActionMenu v-if="canSign || canDelete" caption="•••" :label="'更多操作 ' + item.name">
+              <button v-if="canSign" type="button" @click="$emit('presign', item.key, item.is_dir ? 'dir' : 'file')">签名链接</button>
+              <button v-if="canDelete" type="button" class="danger" :disabled="selectionDisabled"
+                @click="$emit('delete', item.key, item.is_dir ? 'dir' : 'file')">{{ item.is_dir ? '删除目录' : '删除文件' }}</button>
+            </ActionMenu>
           </div>
         </td>
       </tr>
@@ -70,6 +77,13 @@
 <script setup>
 import { computed } from 'vue'
 import { fmtSize, fmtTime } from '../../utils/format'
+
+import ActionMenu from './ActionMenu.vue'
+import EntryIcon from './EntryIcon.vue'
+
+function extension(name) {
+  return name.slice(1).match(/\.[^.]{1,10}$/)?.[0] || ''
+}
 
 defineOptions({ name: 'FileTable' })
 
@@ -93,12 +107,14 @@ defineEmits(['enter', 'download', 'presign', 'delete', 'load-more', 'select', 's
 </script>
 
 <style scoped>
-tr.selected {
+table { table-layout: fixed; }
+tbody tr:hover { background: #f7faff; }
+tr.selected, tr.selected:hover {
   background: #eaf3ff;
 }
 
 .selection-cell {
-  width: 1%;
+  width: 20px;
   text-align: center;
 }
 
@@ -110,40 +126,50 @@ tr.selected {
   vertical-align: middle;
 }
 
-.file-actions {
+.name-line, summary, .file-actions {
   display: flex;
-  flex-wrap: wrap;
-  gap: 4px 8px;
+  align-items: center;
 }
 
-.file-actions button {
-  border: 0;
-  background: transparent;
-  color: #1764b0;
-  padding: 4px 6px;
-  min-height: 28px;
+.name-line {
+  gap: 7px;
+}
+
+.name-line svg { flex: none; }
+.dir { color: #155baa; }
+details { min-width: 0; }
+summary { cursor: pointer; white-space: nowrap; }
+summary:hover { color: #155baa; }
+summary::after {
+  content: '⌄';
+  margin-left: 5px;
+  color: #64778f;
+}
+details[open] summary::after { transform: rotate(180deg); }
+details div { margin-top: 6px; color: #55677a; }
+
+summary span, .entry-extra {
+  overflow: hidden;
   white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
-.file-actions button:hover {
-  background: #eef5ff;
-}
+.entry-extra { width: 10%; }
+.entry-time { width: 136px; }
+.entry-size { width: 76px; text-align: right; }
+.file-action-cell { width: 94px; text-align: right; }
+.file-actions { justify-content: flex-end; gap: 4px; }
 
-.file-actions .file-action-danger {
-  color: #b4332e;
-}
-
-.file-actions .file-action-danger:hover {
-  background: #fff1f0;
-}
-
-.file-actions button:focus-visible {
-  outline: 2px solid currentColor;
-  outline-offset: -2px;
-}
-
-.dir {
+.file-actions > button, .file-actions :deep(.actions > button) {
+  background: transparent;
+  border: 0;
   color: #155baa;
+  padding: 6px 8px;
+  min-height: 30px;
+}
+
+.file-actions > button:hover, .file-actions :deep(.actions > button:hover) {
+  background: #e5efff;
 }
 
 @media (max-width: 820px) {

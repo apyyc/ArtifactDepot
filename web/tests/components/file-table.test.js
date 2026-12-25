@@ -68,9 +68,14 @@ describe('FileTable', () => {
     const actionGroups = wrapper.findAll('.file-actions')
     expect(actionGroups).toHaveLength(2)
     for (const group of actionGroups) {
-      const buttons = group.findAll('button[type="button"]')
-      expect(buttons.map((button) => button.text())).toEqual(['下载', '签名链接', '删除'])
-      for (const button of buttons) await button.trigger('click')
+      const [download, more] = group.findAll('button')
+      expect(download.text()).toBe('下载')
+      expect(group.text()).not.toContain('删除')
+      await download.trigger('click')
+      await more.trigger('click')
+      await group.get('.panel button').trigger('click')
+      await more.trigger('click')
+      await group.get('.panel .danger').trigger('click')
     }
     await wrapper.findAll('a').find((link) => link.text() === '加载更多').trigger('click')
 
@@ -83,4 +88,15 @@ describe('FileTable', () => {
     expect(wrapper.emitted('delete')[1]).toEqual(['a.txt', 'file'])
     expect(wrapper.emitted('load-more')).toHaveLength(1)
   })
+})
+
+it('keeps the extension separate and provides complete metadata without download permission', () => {
+  const name = 'backup'.repeat(15) + '.zip'
+  const wrapper = mount(FileTable, {
+    props: { items: [{ ...items[1], name }], canDownload: false, canDelete: false, canSign: false },
+  })
+  expect(wrapper.get('summary span').text()).toBe(name.slice(0, -4))
+  expect(wrapper.get('summary').text()).toBe(name)
+  expect(wrapper.get('details').text()).toContain('来源：https://example.test/source')
+  expect(wrapper.find('.file-actions').exists()).toBe(false)
 })
