@@ -42,3 +42,23 @@ it('switches actions for loaded selections and clears on Escape and navigation',
   expect(wrapper.find('#downloadDirBtn').exists()).toBe(true)
   wrapper.unmount()
 })
+
+it('closes a floating menu on Escape, outside interaction or choice', async () => {
+  const { default: ActionMenu } = await import('../../src/components/browse/ActionMenu.vue')
+  const wrapper = mount(ActionMenu, {
+    attachTo: document.body, props: { caption: '更多', label: '更多' }, slots: { default: '<button>操作</button>' },
+  })
+  const trigger = wrapper.get('button')
+  await trigger.trigger('click')
+  expect(document.activeElement.textContent).toBe('操作')
+  await wrapper.get('.panel button').trigger('keydown', { key: 'Escape' })
+  expect(document.activeElement).toBe(trigger.element)
+  await trigger.trigger('click')
+  document.body.dispatchEvent(new Event('pointerdown'))
+  await wrapper.vm.$nextTick()
+  expect(trigger.attributes('aria-expanded')).toBe('false')
+  await trigger.trigger('click')
+  await wrapper.get('.panel button').trigger('click')
+  expect(wrapper.find('.panel').exists()).toBe(false)
+  wrapper.unmount()
+})

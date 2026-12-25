@@ -58,7 +58,7 @@ describe('BulkDeleteDialog', () => {
     await wrapper.setProps({ visible: true })
     await flushPromises()
 
-    expect(wrapper.text()).toContain('删除本目录全部内容')
+    expect(wrapper.text()).toContain('清空目录全部内容')
     expect(wrapper.text()).toContain('将删除 2 个文件、1 个目录，共 2.0 KB')
     const button = wrapper.find('#bulkDoBtn')
     expect(button.element.disabled).toBe(true)
@@ -96,4 +96,15 @@ describe('BulkDeleteDialog', () => {
     expect(wrapper.find('#bulkDoBtn').element.disabled).toBe(true)
     expect(wrapper.text()).toContain('名称不匹配')
   })
+})
+
+it('warns about recursive bucket cleanup and requires the bucket name', async () => {
+  browseState.prefix = ''
+  const wrapper = mount(BulkDeleteDialog, { props: { mode: 'all' } })
+  await wrapper.setProps({ visible: true })
+  await flushPromises()
+  expect(wrapper.text()).toContain('正在清空整个存储桶')
+  expect(wrapper.text()).toContain('桶名「demo」')
+  expect(wrapper.get('#bulkDoBtn').element.disabled).toBe(true)
+  wrapper.unmount()
 })

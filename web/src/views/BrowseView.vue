@@ -25,23 +25,17 @@
             @click="downloadDir()"
           >下载本目录</button>
         </div>
-        <details v-if="can('object:delete_bulk')" id="bulkOps">
-          <summary>批量清理</summary>
-          <button
-            class="danger"
-            type="button"
-            :disabled="deleteSelectionBusy"
-            title="仅删除当前目录下的直接文件；子目录及其内容保留"
-            @click="openBulk('files')"
-          >清空本目录文件</button>
-          <button
-            class="danger"
-            type="button"
-            :disabled="deleteSelectionBusy"
-            title="递归删除当前目录下的全部文件与子目录；当前目录本身保留"
-            @click="openBulk('all')"
-          >删除本目录全部内容</button>
-        </details>
+        <ActionMenu v-if="can('object:delete_bulk')" caption="目录清理 ▾" label="目录清理"
+          :disabled="deleteSelectionBusy || !browseState.items.length">
+          <button class="danger" type="button" @click="openBulk('files')">
+            删除当前层文件
+            <small>保留所有子目录及其内容</small>
+          </button>
+          <button class="danger" type="button" @click="openBulk('all')">
+            清空目录全部内容
+            <small>删除所有文件和子目录，保留当前目录</small>
+          </button>
+        </ActionMenu>
       </BrowseToolbar>
       <div v-if="deleteSelectionResult" class="selection-result" role="status">
         <div>已删除 {{ deleteSelectionResult.deleted }} 项，失败 {{ deleteSelectionResult.failures.length }} 项。</div>
@@ -85,6 +79,7 @@ import { browseState, deleteObject, enterDir, loadMore, refresh } from '../store
 import { downloadDir, downloadFile, downloadSelection } from '../stores/download'
 import { openPresign } from '../stores/presign'
 import { can, canUpload, currentToken, settings } from '../stores/session'
+import ActionMenu from '../components/browse/ActionMenu.vue'
 import BrowseToolbar from '../components/browse/BrowseToolbar.vue'
 import BucketBar from '../components/browse/BucketBar.vue'
 import BulkDeleteDialog from '../components/browse/BulkDeleteDialog.vue'
@@ -245,20 +240,7 @@ watch(() => settings.ui.file_page_size, (size) => {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-}
-
-.browse-actions {
   gap: 6px;
-}
-
-#bulkOps summary {
-  cursor: pointer;
-  color: #a03936;
-  padding: 8px 2px;
-}
-
-#bulkOps button {
-  margin: 4px;
 }
 
 .browse-table {

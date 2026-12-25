@@ -4,15 +4,19 @@
 <template>
   <div v-if="visible" id="bulkDeleteModal" class="modal-mask">
     <div class="modal modal-wide" role="dialog" aria-modal="true" aria-label="批量删除">
-      <h3 class="modal-title">注意：{{ modeLabel }}</h3>
+      <h3 class="modal-title">{{ modeLabel }}</h3>
       <div class="muted modal-target">目标位置：{{ targetPath }}</div>
       <div id="bulkPreview" class="bulk-preview" :class="{ 'bulk-preview-err': previewError }">{{ previewText }}</div>
-      <div class="bulk-warning">{{ warning }}</div>
-      <div class="row" style="margin-top:10px;">
+      <div class="bulk-warning">
+        <strong v-if="!browseState.prefix && mode === 'all'">正在清空整个存储桶，桶本身保留。</strong>
+        {{ warning }}
+      </div>
+      <label for="bulkConfirm">请输入{{ browseState.prefix ? '目录名' : '桶名' }}「{{ targetName }}」确认</label>
+      <div class="row" style="margin-top:6px;">
         <input
           ref="confirmInput"
           v-model="confirmText"
-          :placeholder="'请输入目录名「' + targetName + '」以确认'"
+          id="bulkConfirm"
           autocomplete="off"
           spellcheck="false"
           style="flex:1;"
@@ -69,7 +73,7 @@ const targetPath = computed(() => {
   return browseState.bucket + ' / ' + (browseState.prefix ? browseState.prefix + '/' : '')
 })
 
-const modeLabel = computed(() => props.mode === 'all' ? '删除本目录全部内容' : '清空本目录文件')
+const modeLabel = computed(() => props.mode === 'all' ? '清空目录全部内容' : '删除当前层文件')
 
 const warning = computed(() => props.mode === 'all'
   ? '注意：删除不可恢复。将递归删除本目录下的全部文件与子目录（当前目录本身保留，bucket 清单文件受保护）。'
@@ -237,6 +241,12 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
 }
 
 .modal-target {
+  overflow-wrap: anywhere;
   margin-bottom: 8px;
+}
+
+.bulk-warning strong {
+  display: block;
+  margin-bottom: 6px;
 }
 </style>
