@@ -121,7 +121,7 @@ export async function openBucket(bucket) {
   await refresh()
 }
 
-function allowsPrefix(prefix) {
+export function allowsPrefix(prefix) {
   const roots = allowedPrefixes.value
   return roots.length === 0 || roots.some((root) => prefix === root || prefix.startsWith(root + '/'))
 }

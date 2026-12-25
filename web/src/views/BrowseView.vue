@@ -8,8 +8,7 @@
     <UploadCard v-if="canUpload" />
 
     <div v-if="can('bucket:list') && can('object:list') && browseState.bucket" class="card">
-      <div class="browse-toolbar">
-        <span class="browse-path">位置：{{ crumb }}</span>
+      <BrowseToolbar>
         <div class="browse-actions">
           <button v-if="can('object:mkdir')" class="ghost" type="button" @click="mkdirVisible = true">新建目录</button>
           <button
@@ -38,7 +37,7 @@
             @click="openBulk('all')"
           >删除本目录全部内容</button>
         </details>
-      </div>
+      </BrowseToolbar>
 
       <div v-if="can('object:download') || can('object:delete')" class="browse-actions selection-actions">
         <span aria-live="polite">已选 {{ selectedItems.length }} 项</span>
@@ -59,15 +58,12 @@
           :can-download="can('object:download')"
           :can-delete="can('object:delete')"
           :can-sign="can('link:create')"
-          :prefix="browseState.prefix"
-          :can-go-up="canGoUp"
           :truncated="browseState.truncated"
           :total="browseState.total"
           :selected-keys="selectedKeys"
           :selection-disabled="deleteSelectionBusy"
           @select="selectItem"
           @select-all="selectAll"
-          @up="goUp"
           @enter="enterDir"
           @download="onDownload"
           @presign="onPresign"
@@ -87,10 +83,11 @@ import { computed, reactive, ref, watch } from 'vue'
 
 import { confirmDialog } from '../composables/useConfirm'
 import { toast } from '../composables/useToast'
-import { browseState, canGoUp, deleteObject, enterDir, goUp, loadMore, refresh } from '../stores/browse'
+import { browseState, deleteObject, enterDir, loadMore, refresh } from '../stores/browse'
 import { downloadDir, downloadFile, downloadSelection } from '../stores/download'
 import { openPresign } from '../stores/presign'
 import { can, canUpload, currentToken, settings } from '../stores/session'
+import BrowseToolbar from '../components/browse/BrowseToolbar.vue'
 import BucketBar from '../components/browse/BucketBar.vue'
 import BulkDeleteDialog from '../components/browse/BulkDeleteDialog.vue'
 import FileTable from '../components/browse/FileTable.vue'
@@ -136,11 +133,6 @@ function selectAll(checked) {
 watch(() => browseState.bucket, () => {
   mkdirVisible.value = false
   bulkVisible.value = false
-})
-
-const crumb = computed(() => {
-  const prefix = browseState.prefix
-  return browseState.bucket + ' /' + (prefix ? ' ' + prefix + '/' : '')
 })
 
 function openBulk(mode) {
@@ -243,22 +235,10 @@ watch(() => settings.ui.file_page_size, (size) => {
 </script>
 
 <style scoped>
-.browse-toolbar,
 .browse-actions {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-}
-
-.browse-toolbar {
-  gap: 8px 16px;
-  margin-bottom: 12px;
-  font-size: 13px;
-}
-
-.browse-path {
-  flex: 1 1 180px;
-  overflow-wrap: anywhere;
 }
 
 .browse-actions {
@@ -308,9 +288,4 @@ watch(() => settings.ui.file_page_size, (size) => {
   overflow-wrap: anywhere;
 }
 
-@media (max-width: 600px) {
-  .browse-path {
-    flex-basis: 100%;
-  }
-}
 </style>

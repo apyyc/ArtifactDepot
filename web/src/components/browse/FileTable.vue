@@ -24,13 +24,6 @@
       </tr>
     </thead>
     <tbody>
-      <tr v-if="prefix && canGoUp">
-        <td v-if="selectable"></td>
-        <td :colspan="hasActions ? 6 : 5">
-          <a class="dir" href="#" @click.prevent="$emit('up')">.. 上一级</a>
-        </td>
-      </tr>
-
       <tr v-for="item in items" :key="item.key">
         <td v-if="selectable" class="selection-cell">
           <input
@@ -85,8 +78,6 @@ const props = defineProps({
   canDelete: { type: Boolean, default: true },
   canSign: { type: Boolean, default: true },
   items: { type: Array, default: () => [] },
-  prefix: { type: String, default: '' },
-  canGoUp: { type: Boolean, default: true },
   truncated: { type: Boolean, default: false },
   total: { type: Number, default: 0 },
   selectedKeys: { type: Set, default: () => new Set() },
@@ -98,7 +89,7 @@ const hasActions = computed(() => selectable.value || props.canSign)
 const selectedCount = computed(() => props.items.filter((item) => props.selectedKeys.has(item.key)).length)
 const allSelected = computed(() => props.items.length > 0 && selectedCount.value === props.items.length)
 
-defineEmits(['up', 'enter', 'download', 'presign', 'delete', 'load-more', 'select', 'select-all'])
+defineEmits(['enter', 'download', 'presign', 'delete', 'load-more', 'select', 'select-all'])
 </script>
 
 <style scoped>

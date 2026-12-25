@@ -30,7 +30,7 @@ describe('FileTable', () => {
 
   it('offers selection for files and directories and marks partial selection', async () => {
     const wrapper = mount(FileTable, {
-      props: { items, prefix: 'root', truncated: true, selectedKeys: new Set(['dir/']) },
+      props: { items, truncated: true, selectedKeys: new Set(['dir/']) },
     })
     const [all, directory, file] = wrapper.findAll('input[type="checkbox"]')
     expect(all.element.indeterminate).toBe(true)
@@ -47,10 +47,9 @@ describe('FileTable', () => {
 
   it('renders directories, files and the load more row', () => {
     const wrapper = mount(FileTable, {
-      props: { items, prefix: 'root', truncated: true, total: 5 },
+      props: { items, truncated: true, total: 5 },
     })
 
-    expect(wrapper.find('.dir').text()).toContain('上一级')
     expect(wrapper.text()).toContain('dir/')
     expect(wrapper.text()).toContain('a.txt')
     expect(wrapper.text()).toContain('1.0 KB')
@@ -61,12 +60,11 @@ describe('FileTable', () => {
 
   it('emits navigation, file and directory actions, and pagination events', async () => {
     const wrapper = mount(FileTable, {
-      props: { items, prefix: 'root', truncated: true, total: 5 },
+      props: { items, truncated: true, total: 5 },
     })
 
     const dirLinks = wrapper.findAll('a.dir')
     await dirLinks[0].trigger('click')
-    await dirLinks[1].trigger('click')
     const actionGroups = wrapper.findAll('.file-actions')
     expect(actionGroups).toHaveLength(2)
     for (const group of actionGroups) {
@@ -76,7 +74,6 @@ describe('FileTable', () => {
     }
     await wrapper.findAll('a').find((link) => link.text() === '加载更多').trigger('click')
 
-    expect(wrapper.emitted('up')).toHaveLength(1)
     expect(wrapper.emitted('enter')[0]).toEqual(['dir/'])
     expect(wrapper.emitted('download')[0]).toEqual(['dir/', true])
     expect(wrapper.emitted('download')[1]).toEqual(['a.txt', false])
