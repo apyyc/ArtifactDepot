@@ -24,7 +24,7 @@
       </tr>
     </thead>
     <tbody>
-      <tr v-for="item in items" :key="item.key">
+      <tr v-for="item in items" :key="item.key" :class="{ selected: selectedKeys.has(item.key) }">
         <td v-if="selectable" class="selection-cell">
           <input
             type="checkbox"
@@ -93,6 +93,10 @@ defineEmits(['enter', 'download', 'presign', 'delete', 'load-more', 'select', 's
 </script>
 
 <style scoped>
+tr.selected {
+  background: #eaf3ff;
+}
+
 .selection-cell {
   width: 1%;
   text-align: center;

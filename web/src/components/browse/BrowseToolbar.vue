@@ -3,8 +3,17 @@
 
 <template>
   <div class="toolbar">
-    <strong>文件管理 <small>{{ browseState.total }} 项</small></strong>
-    <slot />
+    <template v-if="selected">
+      <strong aria-live="polite">
+        已选择 {{ selected }} 项
+        <small v-if="browseState.truncated">已加载 {{ browseState.items.length }} / {{ browseState.total }} 项</small>
+      </strong>
+      <slot name="selection" />
+    </template>
+    <template v-else>
+      <strong>文件管理 <small>{{ browseState.total }} 项</small></strong>
+      <slot />
+    </template>
   </div>
   <nav aria-label="当前目录">
     <button v-if="canGoUp" type="button" aria-label="上一级" title="上一级" @click="goUp">↑</button>
@@ -22,6 +31,8 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
 import { allowsPrefix, browseState, canGoUp, enterDir, goUp, refresh } from '../../stores/browse'
+
+defineProps({ selected: { type: Number, default: 0 } })
 
 const expanded = ref(false)
 watch([() => browseState.bucket, () => browseState.prefix], () => { expanded.value = false })

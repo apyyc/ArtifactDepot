@@ -8,7 +8,12 @@
     <UploadCard v-if="canUpload" />
 
     <div v-if="can('bucket:list') && can('object:list') && browseState.bucket" class="card">
-      <BrowseToolbar>
+      <BrowseToolbar :selected="selectedItems.length">
+        <template #selection>
+          <button v-if="can('object:download')" class="ghost" type="button" :disabled="deleteSelectionBusy" @click="onDownloadSelection">下载所选</button>
+          <button v-if="can('object:delete')" class="danger" type="button" :disabled="deleteSelectionBusy" @click="onDeleteSelection">删除所选</button>
+          <button class="ghost" type="button" :disabled="deleteSelectionBusy" @click="selectedKeys.clear()">取消选择</button>
+        </template>
         <div class="browse-actions">
           <button v-if="can('object:mkdir')" class="ghost" type="button" @click="mkdirVisible = true">新建目录</button>
           <button
@@ -38,13 +43,6 @@
           >删除本目录全部内容</button>
         </details>
       </BrowseToolbar>
-
-      <div v-if="can('object:download') || can('object:delete')" class="browse-actions selection-actions">
-        <span aria-live="polite">已选 {{ selectedItems.length }} 项</span>
-        <button v-if="can('object:download')" class="ghost" type="button" :disabled="!selectedItems.length || deleteSelectionBusy" @click="onDownloadSelection">下载所选</button>
-        <button v-if="can('object:delete')" class="danger" type="button" :disabled="!selectedItems.length || deleteSelectionBusy" @click="onDeleteSelection">删除所选</button>
-        <button v-if="selectedItems.length" class="ghost" type="button" :disabled="deleteSelectionBusy" @click="selectedKeys.clear()">取消选择</button>
-      </div>
       <div v-if="deleteSelectionResult" class="selection-result" role="status">
         <div>已删除 {{ deleteSelectionResult.deleted }} 项，失败 {{ deleteSelectionResult.failures.length }} 项。</div>
         <ul v-if="deleteSelectionResult.failures.length">
@@ -79,7 +77,7 @@
 </template>
 
 <script setup>
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 
 import { confirmDialog } from '../composables/useConfirm'
 import { toast } from '../composables/useToast'
@@ -104,6 +102,14 @@ const selectedItems = computed(() => browseState.items.filter((item) => selected
 const deleteSelectionBusy = ref(false)
 const deleteSelectionResult = ref(null)
 let selectionContext = 0
+
+function cancelSelection(event) {
+  if (event.key !== 'Escape' || event.defaultPrevented || deleteSelectionBusy.value) return
+  if (!document.querySelector('[role="dialog"]')) selectedKeys.clear()
+}
+
+onMounted(() => window.addEventListener('keydown', cancelSelection))
+onUnmounted(() => window.removeEventListener('keydown', cancelSelection))
 
 watch([() => browseState.bucket, () => browseState.prefix, currentToken], () => {
   selectionContext += 1
@@ -257,16 +263,6 @@ watch(() => settings.ui.file_page_size, (size) => {
 
 .browse-table {
   overflow-x: auto;
-}
-
-.selection-actions {
-  margin-bottom: 8px;
-  font-size: 13px;
-}
-
-.selection-actions button:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
 }
 
 .selection-result {

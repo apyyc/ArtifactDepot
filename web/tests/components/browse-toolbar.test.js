@@ -16,3 +16,29 @@ it('expands long paths and only links permitted ancestors', async () => {
   expect(wrapper.get('[aria-current]').text()).toBe('c')
   wrapper.unmount()
 })
+
+it('switches actions for loaded selections and clears on Escape and navigation', async () => {
+  const { default: BrowseView } = await import('../../src/views/BrowseView.vue')
+  const { identity } = await import('../../src/stores/session')
+  identity.value = { scopes: ['bucket:list', 'object:list', 'object:download'] }
+  Object.assign(browseState, {
+    bucket: 'demo', prefix: '', items: [{ key: 'a', name: 'a' }], truncated: true, total: 9,
+  })
+  const wrapper = mount(BrowseView, {
+    global: { stubs: { BucketBar: true, BulkDeleteDialog: true, MkdirDialog: true } },
+  })
+  const all = wrapper.get('thead input')
+  expect(wrapper.text()).not.toContain('下载所选')
+  await all.setValue(true)
+  expect(wrapper.text()).toContain('已加载 1 / 9 项')
+  expect(wrapper.text()).not.toContain('删除所选')
+  expect(wrapper.find('#downloadDirBtn').exists()).toBe(false)
+  window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+  await wrapper.vm.$nextTick()
+  expect(all.element.checked).toBe(false)
+  await all.setValue(true)
+  browseState.prefix = 'new'
+  await wrapper.vm.$nextTick()
+  expect(wrapper.find('#downloadDirBtn').exists()).toBe(true)
+  wrapper.unmount()
+})
