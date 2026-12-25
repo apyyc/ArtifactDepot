@@ -2,7 +2,7 @@
      SPDX-License-Identifier: Apache-2.0 -->
 
 <template>
-  <table id="tbl">
+  <table id="tbl" :class="{ selectable }">
     <thead>
       <tr>
         <th v-if="selectable" class="selection-cell">
@@ -179,43 +179,49 @@ summary span, .entry-extra {
 }
 
 @media (max-width: 640px) {
-  thead, tbody {
-    display: block;
-  }
+  table, thead, tbody { display: block; }
 
   tr {
     display: grid;
-    grid-template-columns: 32px minmax(0, 1fr) auto;
+    grid-template-columns: 0 auto minmax(0, 1fr) auto;
     align-items: center;
     border-bottom: 1px solid #e0e6ee;
-    padding: 6px 0;
+    padding: 5px 0;
   }
 
+  .selectable tr { grid-template-columns: 30px auto minmax(0, 1fr) auto; }
+
   td, th {
-    padding: 4px;
+    padding: 3px;
     border: 0;
   }
 
-  th:not(.selection-cell, .file-name-cell) {
-    display: none;
-  }
-
+  thead { background: #fafafa; }
+  th:not(.selection-cell, .file-name-cell) { display: none; }
   .entry-name, .file-name-cell {
-    grid-column: 2;
+    grid-column: 2 / 4;
+    min-width: 0;
     font-weight: 600;
   }
 
-  .entry-size {
-    white-space: nowrap;
+  .entry-size, .entry-time {
+    grid-row: 2;
     font-size: 12px;
+    width: auto;
   }
 
-  .entry-time, .file-action-cell, td[colspan] {
-    grid-column: 2 / -1;
+  .entry-size { grid-column: 2; }
+  .entry-time { grid-column: 3 / -1; }
+  td[colspan] { grid-column: 1 / -1; }
+  .file-action-cell {
+    grid-column: 4;
+    grid-row: 1;
+    width: auto;
   }
 
-  .file-actions button {
-    min-height: 38px;
+  .file-actions > button, .file-actions :deep(.actions > button) {
+    min-height: 36px;
+    padding: 4px 6px;
   }
 }
 </style>

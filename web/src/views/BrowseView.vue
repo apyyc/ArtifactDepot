@@ -19,11 +19,12 @@
           <button
             v-if="can('object:download')"
             id="downloadDirBtn"
+            :disabled="!browseState.items.length"
             class="ghost"
             type="button"
             title="下载当前目录：仅 1 个文件时直接下载；多文件或含子目录时自动打包 ZIP（浏览器原生下载，无确认）"
             @click="downloadDir()"
-          >下载本目录</button>
+          >下载目录</button>
         </div>
         <ActionMenu v-if="can('object:delete_bulk')" caption="目录清理 ▾" label="目录清理"
           :disabled="deleteSelectionBusy || !browseState.items.length">
@@ -44,7 +45,15 @@
         </ul>
       </div>
 
-      <div class="browse-table">
+      <div v-if="!browseState.items.length" class="empty" role="status">
+        <span v-if="browseState.loading">正在加载目录…</span>
+        <span v-else-if="browseState.listFailed">目录加载失败，请刷新重试</span>
+        <template v-else>
+          <strong>当前目录为空</strong>
+          <div v-if="canUpload">可通过上方上传区域添加文件</div>
+        </template>
+      </div>
+      <div v-else class="browse-table">
         <FileTable
           :items="browseState.items"
           :can-download="can('object:download')"
@@ -258,8 +267,13 @@ watch(() => settings.ui.file_page_size, (size) => {
   padding-left: 24px;
 }
 
-.browse-table :deep(.file-name-cell) {
-  min-width: 8rem;
+.empty {
+  padding: 32px 0;
+  border-top: 1px solid #e0e6ee;
+  text-align: center;
+  font-size: 14px;
+  line-height: 1.9;
+  color: #52667e;
 }
 
 .browse-table :deep(td) {

@@ -16,6 +16,7 @@ export const browseState = reactive({
   total: 0,
   truncated: false,
   loading: false,
+  listFailed: false,
   buckets: [],
   bucketStatus: 'idle',
   bucketError: '',
@@ -70,6 +71,7 @@ export async function loadPage() {
   if (!token || !browseState.bucket || browseState.loading) return
   if (identity.value && !can('object:list')) return
   const pending = pageRequest = {}
+  browseState.listFailed = false
   browseState.loading = true
   const query = new URLSearchParams({
     bucket: browseState.bucket,
@@ -86,7 +88,10 @@ export async function loadPage() {
     browseState.truncated = !!data.truncated
     browseState.offset = browseState.items.length
   } catch (error) {
-    if (pageRequest === pending) toast(error.message || String(error), false)
+    if (pageRequest === pending) {
+      browseState.listFailed = true
+      toast(error.message || String(error), false)
+    }
   } finally {
     if (pageRequest === pending) browseState.loading = false
   }
@@ -102,6 +107,7 @@ function clearBuckets() {
 
 function clearPage() {
   pageRequest = null
+  browseState.listFailed = false
   browseState.loading = false
   browseState.offset = 0
   browseState.items = []

@@ -11,7 +11,7 @@
       <slot name="selection" />
     </template>
     <template v-else>
-      <strong>文件管理 <small>{{ browseState.total }} 项</small></strong>
+      <strong>文件管理 <small v-if="browseState.items.length || (!browseState.listFailed && !browseState.loading)">{{ browseState.total }} 项</small></strong>
       <slot />
     </template>
   </div>
@@ -54,9 +54,11 @@ const parts = computed(() => {
   min-height: 34px;
 }
 
-strong, small {
+strong {
   margin-right: auto;
 }
+
+small { line-height: 1; }
 
 small, nav {
   color: #63758b;
@@ -89,5 +91,26 @@ nav button:hover {
 .refresh {
   margin-left: auto;
   font-size: 18px;
+}
+
+.toolbar :deep(button:disabled) {
+  opacity: .55;
+  cursor: not-allowed;
+}
+
+@media (max-width: 640px) {
+  strong {
+    width: 100%;
+    font-size: 14px;
+    line-height: 22px;
+  }
+
+  .toolbar :deep(button) {
+    min-height: 36px;
+    padding: 5px 7px;
+    font-size: 12px;
+  }
+
+  nav button { min-height: 36px; min-width: 32px; }
 }
 </style>

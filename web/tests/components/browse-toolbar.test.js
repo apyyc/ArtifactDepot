@@ -62,3 +62,28 @@ it('closes a floating menu on Escape, outside interaction or choice', async () =
   expect(wrapper.find('.panel').exists()).toBe(false)
   wrapper.unmount()
 })
+
+it('distinguishes empty, loading and failed lists and only suggests uploads when allowed', async () => {
+  const { default: BrowseView } = await import('../../src/views/BrowseView.vue')
+  const { identity } = await import('../../src/stores/session')
+  identity.value = { scopes: ['bucket:list', 'object:list', 'object:download', 'object:delete_bulk'] }
+  Object.assign(browseState, { bucket: 'demo', prefix: '', items: [], total: 0, truncated: false })
+  const wrapper = mount(BrowseView, {
+    global: { stubs: { BucketBar: true, UploadCard: true, BulkDeleteDialog: true, MkdirDialog: true } },
+  })
+  expect(wrapper.text()).toContain('当前目录为空')
+  expect(wrapper.text()).not.toContain('上传区域')
+  expect(wrapper.get('#downloadDirBtn').element.disabled).toBe(true)
+  expect(wrapper.get('[aria-label="目录清理"]').element.disabled).toBe(true)
+  identity.value.scopes.push('object:upload')
+  await wrapper.vm.$nextTick()
+  expect(wrapper.text()).toContain('上传区域')
+  browseState.loading = true
+  await wrapper.vm.$nextTick()
+  expect(wrapper.text()).toContain('正在加载')
+  browseState.loading = false
+  browseState.listFailed = true
+  await wrapper.vm.$nextTick()
+  expect(wrapper.text()).toContain('加载失败')
+  wrapper.unmount()
+})
